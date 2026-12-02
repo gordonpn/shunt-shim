@@ -10,6 +10,8 @@ By default, the gateway routes primary traffic to Groq (`qwen/qwen3.8-27b`) and 
 
 `GATEWAY_TOKENS` accepts a single random secret or a comma-separated list of independent bearer secrets (trimmed and deduplicated at evaluation time). Entries may use optional `<label>:<secret>` syntax (where `<label>` matches `[a-zA-Z0-9._-]{1,64}`) so diagnostics can log the caller label (`client`) for per-repository attribution and independent token revocation without multi-tenant catalogs or per-token quotas; unlabeled entries default to `"default"`. Direct provider model names are rejected with HTTP 404 `model_not_found`. Accept either Bearer or `x-api-key` matching any configured secret, and reject conflicting dual headers on the same request. Provider keys are independent and never sent to clients.
 
+The first colon separates the label from its secret. To keep an existing client credential that contains a colon, prefix its configured entry with `default:`. For example, configure `default:part1:part2` and keep sending `part1:part2` from the client. Commas separate entries and cannot be part of a secret.
+
 The total request deadline covers both attempts, fits client timeouts, and remains below ingress timeouts. No database, KV namespace, multi-tenant token catalog, context router, or paid fallback is enabled by the MVP configuration.
 
 ## 1. Edge Secrets and Environment Variables
