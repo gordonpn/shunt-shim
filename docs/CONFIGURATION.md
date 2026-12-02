@@ -8,7 +8,7 @@ The [client settings and canonical contract](COMPATIBILITY.md) govern the runtim
 
 By default, the gateway routes primary traffic to Groq (`qwen/qwen3.8-27b`) and falls back to Google AI Studio (`gemini-2.5-flash-lite`). The runtime accepts optional overrides: `PRIMARY_PROVIDER` (switching primary between `groq` and `gemini`), `GROQ_BASE_URL` (overriding Groq API endpoint), and `GEMINI_BASE_URL` (overriding Google AI Studio OpenAI endpoint).
 
-`GATEWAY_TOKENS` accepts a single random secret or a comma-separated list of independent bearer secrets (trimmed and deduplicated at evaluation time) so callers such as production verification and PR review workflows can rotate tokens independently without multi-tenant catalogs or per-token quotas. Direct provider model names are rejected with HTTP 404 `model_not_found`. Accept either Bearer or `x-api-key` matching any configured secret, and reject conflicting dual headers on the same request. Provider keys are independent and never sent to clients.
+`GATEWAY_TOKENS` accepts a single random secret or a comma-separated list of independent bearer secrets (trimmed and deduplicated at evaluation time). Entries may use optional `<label>:<secret>` syntax (where `<label>` matches `[a-zA-Z0-9._-]{1,64}`) so diagnostics can log the caller label (`client`) for per-repository attribution and independent token revocation without multi-tenant catalogs or per-token quotas; unlabeled entries default to `"default"`. Direct provider model names are rejected with HTTP 404 `model_not_found`. Accept either Bearer or `x-api-key` matching any configured secret, and reject conflicting dual headers on the same request. Provider keys are independent and never sent to clients.
 
 The total request deadline covers both attempts, fits client timeouts, and remains below ingress timeouts. No database, KV namespace, multi-tenant token catalog, context router, or paid fallback is enabled by the MVP configuration.
 
@@ -20,7 +20,7 @@ Upstream API keys and edge runtime configurations are managed via Cloudflare Wor
 | :--- | :--- | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Secret | API key for Google AI Studio | Yes | `AIzaSy...` |
 | `GROQ_API_KEY` | Secret | API key for Groq Cloud | Yes | `gsk_...` |
-| `GATEWAY_TOKENS` | Secret | Gateway authentication secret(s), comma-separated for overlapping rotation or per-client revocation | Yes | `<token-1>,<token-2>` |
+| `GATEWAY_TOKENS` | Secret | Gateway authentication secret(s), comma-separated (`<secret>` or `<label>:<secret>`) for per-client attribution and zero-downtime rotation | Yes | `repo-a:<token-1>,<token-2>` |
 | `GATEWAY_ENV` | Variable | Runtime environment identifier | No | `production` (default: `development`) |
 | `PORT` | Variable | Local development server port | No | `8787` (default: `8787`) |
 | `GROQ_BASE_URL` | Variable | Groq API base URL override | No | `https://api.groq.com/openai/v1` |

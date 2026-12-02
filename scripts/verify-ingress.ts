@@ -1,3 +1,5 @@
+import { parseGatewayTokens } from "../src/auth.ts";
+
 export interface ProbeOutcome {
   name: string;
   passed: boolean;
@@ -660,9 +662,7 @@ export function parseArgs(
   argv: string[],
 ): IngressVerifyOptions | "help" | "invalid" {
   let baseUrl: string | undefined;
-  let token = process.env.GATEWAY_TOKENS?.split(",")
-    .map((entry) => entry.trim())
-    .find((entry) => entry.length > 0);
+  let token = parseGatewayTokens(process.env.GATEWAY_TOKENS)[0];
   let live = false;
   let resource = false;
   let timeoutMs: number | undefined;

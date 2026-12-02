@@ -5,6 +5,7 @@
 export interface DiagnosticRecord {
   timestamp: string;
   requestId: string;
+  client?: string;
   status: number;
   upstreamStatus?: number;
   latencyMs: number;
@@ -12,11 +13,17 @@ export interface DiagnosticRecord {
   model?: string;
   fallbackReason?: string | undefined;
   attempts?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  rateLimitRemainingRequests?: number;
+  rateLimitRemainingTokens?: number;
 }
 
 export const DIAGNOSTIC_ALLOWLIST: readonly (keyof DiagnosticRecord)[] = [
   "timestamp",
   "requestId",
+  "client",
   "status",
   "upstreamStatus",
   "latencyMs",
@@ -24,6 +31,11 @@ export const DIAGNOSTIC_ALLOWLIST: readonly (keyof DiagnosticRecord)[] = [
   "model",
   "fallbackReason",
   "attempts",
+  "promptTokens",
+  "completionTokens",
+  "totalTokens",
+  "rateLimitRemainingRequests",
+  "rateLimitRemainingTokens",
 ] as const;
 
 export type DiagnosticSink = (

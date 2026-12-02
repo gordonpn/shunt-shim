@@ -692,11 +692,21 @@ describe("Private Diagnostics Specification (Task #37 / Story #36)", () => {
         "requestId",
         "status",
         "upstreamStatus",
+        "timestamp",
+        "requestId",
+        "client",
+        "status",
+        "upstreamStatus",
         "latencyMs",
         "provider",
         "model",
         "fallbackReason",
         "attempts",
+        "promptTokens",
+        "completionTokens",
+        "totalTokens",
+        "rateLimitRemainingRequests",
+        "rateLimitRemainingTokens",
       ]);
 
       for (const logLine of capturedLogs) {
@@ -753,6 +763,7 @@ describe("Private Diagnostics Specification (Task #37 / Story #36)", () => {
       const allowedKeys = new Set([
         "timestamp",
         "requestId",
+        "client",
         "status",
         "upstreamStatus",
         "latencyMs",
@@ -760,6 +771,11 @@ describe("Private Diagnostics Specification (Task #37 / Story #36)", () => {
         "model",
         "fallbackReason",
         "attempts",
+        "promptTokens",
+        "completionTokens",
+        "totalTokens",
+        "rateLimitRemainingRequests",
+        "rateLimitRemainingTokens",
       ]);
       for (const key of Object.keys(
         JSON.parse(requireDefined(capturedLogs[0])) as Record<string, unknown>,
@@ -894,6 +910,144 @@ describe("Private Diagnostics Specification (Task #37 / Story #36)", () => {
       expect(captured[captured.length - 1]?.requestId).toBe(
         `req-${MAX_CAPTURED_RECORDS + 4}`,
       );
+    });
+
+    it("attributes client label from labeled or unlabeled GATEWAY_TOKENS without logging secrets", async () => {
+      const labeledEnv: GatewayEnv = {
+        ...mockEnv,
+        GATEWAY_TOKENS: `repo-alpha:${SECRET_GATEWAY_TOKEN}, ${SECRET_GROQ_KEY}`,
+      };
+      captureFetch(async () => Response.json(groqFixtures.textCompletion));
+
+      const labeledRes = await postChat(undefined, labeledEnv);
+      expect(labeledRes.status).toBe(200);
+      expect(capturedRecords[0]?.client).toBe("repo-alpha");
+
+      const healthRes = await app.request("/health", undefined, labeledEnv);
+      expect(healthRes.status).toBe(200);
+      expect(capturedRecords[1]?.client).toBeUndefined();
+
+      const unauthRes = await app.request("/v1/models", undefined, labeledEnv);
+      expect(unauthRes.status).toBe(401);
+      expect(capturedRecords[2]?.client).toBeUndefined();
+
+      const defaultEnv: GatewayEnv = {
+        ...mockEnv,
+        GATEWAY_TOKENS: SECRET_GATEWAY_TOKEN,
+      };
+      const defaultRes = await postChat(undefined, defaultEnv);
+      expect(defaultRes.status).toBe(200);
+      expect(capturedRecords[3]?.client).toBe("default");
+      expect(capturedLogs.join("\n")).not.toContain(SECRET_GATEWAY_TOKEN);
+    });
+
+    it("captures valid usage and rate-limit headroom on primary, fallback, and 429 responses while omitting invalid values", async () => {
+      captureFetch(async (url) => {
+        if (isGroqRequest(url)) {
+          return new Response(
+            JSON.stringify({
+              ...groqFixtures.textCompletion,
+              usage: {
+                prompt_tokens: 120,
+                completion_tokens: 30,
+                total_tokens: 150,
+              },
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                "x-ratelimit-remaining-requests": "998",
+                "x-ratelimit-remaining-tokens": "7850",
+              },
+            },
+          );
+        }
+        throw new Error("Unexpected fallback");
+      });
+
+      const primaryRes = await postChat();
+      expect(primaryRes.status).toBe(200);
+      expect(capturedRecords[0]).toMatchObject({
+        client: "default",
+        promptTokens: 120,
+        completionTokens: 30,
+        totalTokens: 150,
+        rateLimitRemainingRequests: 998,
+        rateLimitRemainingTokens: 7850,
+      });
+
+      capturedRecords = [];
+      captureFetch(async (url) => {
+        if (isGroqRequest(url)) {
+          return new Response(null, {
+            status: 429,
+            headers: { "x-ratelimit-remaining-requests": "0" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            ...geminiFixtures.textCompletion,
+            usage: {
+              prompt_tokens: 200,
+              completion_tokens: -5,
+              total_tokens: Number.NaN,
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              "x-ratelimit-remaining-requests": "bad",
+              "x-ratelimit-remaining-tokens": "99999999999999999999",
+            },
+          },
+        );
+      });
+
+      const fallbackRes = await postChat();
+      expect(fallbackRes.status).toBe(200);
+      expect(capturedRecords[0]).toMatchObject({
+        provider: "gemini",
+        attempts: 2,
+        promptTokens: 200,
+      });
+      expect(capturedRecords[0]).not.toHaveProperty("completionTokens");
+      expect(capturedRecords[0]).not.toHaveProperty("totalTokens");
+      expect(capturedRecords[0]).not.toHaveProperty(
+        "rateLimitRemainingRequests",
+      );
+      expect(capturedRecords[0]).not.toHaveProperty("rateLimitRemainingTokens");
+
+      capturedRecords = [];
+      captureFetch(async () => {
+        return new Response(null, {
+          status: 429,
+          headers: { "x-ratelimit-remaining-requests": "0" },
+        });
+      });
+      const exhaustedRes = await postChat();
+      expect(exhaustedRes.status).toBe(429);
+      expect(capturedRecords[0]?.rateLimitRemainingRequests).toBe(0);
+      expect(capturedRecords[0]?.rateLimitRemainingTokens).toBeUndefined();
+
+      capturedRecords = [];
+      const { usage: _omitted, ...noUsageCompletion } =
+        groqFixtures.textCompletion;
+      captureFetch(async () => Response.json(noUsageCompletion));
+      const noUsageRes = await postChat();
+      expect(noUsageRes.status).toBe(200);
+      expect(capturedRecords[0]).not.toHaveProperty("promptTokens");
+      expect(capturedRecords[0]).not.toHaveProperty("completionTokens");
+      expect(capturedRecords[0]).not.toHaveProperty("totalTokens");
+
+      capturedRecords = [];
+      captureFetch(async () =>
+        Response.json({ ...noUsageCompletion, usage: {} }),
+      );
+      const emptyUsageRes = await postChat();
+      expect(emptyUsageRes.status).toBe(200);
+      expect(capturedRecords[0]).not.toHaveProperty("promptTokens");
     });
   });
 });
