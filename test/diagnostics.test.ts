@@ -1049,5 +1049,80 @@ describe("Private Diagnostics Specification (Task #37 / Story #36)", () => {
       expect(emptyUsageRes.status).toBe(200);
       expect(capturedRecords[0]).not.toHaveProperty("promptTokens");
     });
+
+    it("preserves rate-limit metrics when response-body reading aborts on primary or fallback", async () => {
+      const makeAbortedBody = (controller: AbortController) =>
+        new ReadableStream<Uint8Array>({
+          start(streamController) {
+            queueMicrotask(() => {
+              controller.abort();
+              streamController.error(new DOMException("Aborted", "AbortError"));
+            });
+          },
+        });
+
+      const primaryController = new AbortController();
+      captureFetch(async () => {
+        return new Response(makeAbortedBody(primaryController), {
+          status: 200,
+          headers: {
+            "x-ratelimit-remaining-requests": "7",
+            "x-ratelimit-remaining-tokens": "420",
+          },
+        });
+      });
+
+      const request = {
+        model: "fast" as const,
+        messages: [{ role: "user" as const, content: SECRET_PROMPT_CONTENT }],
+        stream: false as const,
+        extensions: {},
+      };
+
+      const primaryAborted = await forwardChatCompletion(request, mockEnv, {
+        signal: primaryController.signal,
+      });
+      expect(primaryAborted.ok).toBe(false);
+      if (!primaryAborted.ok) {
+        expect(primaryAborted.status).toBe(504);
+      }
+      expect(primaryAborted.diagnostic).toMatchObject({
+        provider: "groq",
+        attempts: 1,
+        upstreamStatus: 200,
+        rateLimitRemainingRequests: 7,
+        rateLimitRemainingTokens: 420,
+      });
+
+      const fallbackController = new AbortController();
+      captureFetch(async (url) => {
+        if (isGroqRequest(url)) {
+          return new Response(null, { status: 429 });
+        }
+        return new Response(makeAbortedBody(fallbackController), {
+          status: 200,
+          headers: {
+            "x-ratelimit-remaining-requests": "3",
+            "x-ratelimit-remaining-tokens": "150",
+          },
+        });
+      });
+
+      const fallbackAborted = await forwardChatCompletion(request, mockEnv, {
+        signal: fallbackController.signal,
+      });
+      expect(fallbackAborted.ok).toBe(false);
+      if (!fallbackAborted.ok) {
+        expect(fallbackAborted.status).toBe(504);
+      }
+      expect(fallbackAborted.diagnostic).toMatchObject({
+        provider: "gemini",
+        attempts: 2,
+        upstreamStatus: 200,
+        fallbackReason: "rate_limit_exceeded",
+        rateLimitRemainingRequests: 3,
+        rateLimitRemainingTokens: 150,
+      });
+    });
   });
 });

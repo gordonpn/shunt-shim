@@ -506,7 +506,10 @@ function createAbortOrDeadlineResult(
   deadlineAborted: boolean,
   elapsedMs: number,
   totalDeadlineMs: number,
-  upstreamStatus: number,
+  responseMetadata: Pick<
+    UpstreamDiagnosticMetadata,
+    "upstreamStatus" | "rateLimitRemainingRequests" | "rateLimitRemainingTokens"
+  >,
   fallbackReason?: string,
 ): UpstreamCompletionResult | undefined {
   if (!clientAborted && !deadlineAborted && elapsedMs < totalDeadlineMs) {
@@ -523,7 +526,7 @@ function createAbortOrDeadlineResult(
       provider: provider.name,
       model: provider.model,
       attempts,
-      upstreamStatus,
+      ...responseMetadata,
       ...(fallbackReason !== undefined ? { fallbackReason } : {}),
     },
   };
@@ -707,7 +710,7 @@ export async function forwardChatCompletion(
           deadlineController.signal.aborted,
           Date.now() - startTime,
           totalDeadlineMs,
-          primaryResponse.status,
+          primaryStatus,
         );
         if (abortedResult) return abortedResult;
         return {
@@ -946,7 +949,7 @@ export async function forwardChatCompletion(
           deadlineController.signal.aborted,
           Date.now() - startTime,
           totalDeadlineMs,
-          fallbackResponse.status,
+          fallbackStatus,
           fallbackReason,
         );
         if (abortedResult) return abortedResult;
