@@ -18,6 +18,13 @@ import {
 } from "./validation.js";
 
 export {
+  DEFAULT_CLIENT_LABEL,
+  type GatewayTokenEntry,
+  parseGatewayTokenEntries,
+  parseGatewayTokens,
+  resolveGatewayClient,
+} from "./auth.js";
+export {
   DIAGNOSTIC_ALLOWLIST,
   type DiagnosticRecord,
   type DiagnosticSink,
@@ -29,12 +36,10 @@ export {
   setDiagnosticCapture,
   setDiagnosticSink,
 } from "./diagnostics.js";
-
 export {
   type ApiError,
   createErrorResponse,
 } from "./errors.js";
-
 export {
   type ForwardChatCompletionOptions,
   forwardChatCompletion,
@@ -43,7 +48,6 @@ export {
   type UpstreamCompletionResult,
   type UpstreamDiagnosticMetadata,
 } from "./upstream.js";
-
 export {
   MAX_BODY_BYTES,
   type RequestValidationResult,
@@ -57,14 +61,6 @@ export {
   type ValidatedToolChoice,
   validateChatCompletionRequest,
 } from "./validation.js";
-
-export {
-  DEFAULT_CLIENT_LABEL,
-  type GatewayTokenEntry,
-  parseGatewayTokenEntries,
-  parseGatewayTokens,
-  resolveGatewayClient,
-} from "./auth.js";
 
 export interface GatewayVariables {
   requestId: string;
