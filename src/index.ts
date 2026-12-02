@@ -223,6 +223,9 @@ export const diagnosticsMiddleware: GatewayMiddleware = async (c, next) => {
       ...(upstreamDiagnostic?.totalTokens !== undefined
         ? { totalTokens: upstreamDiagnostic.totalTokens }
         : {}),
+      ...(upstreamDiagnostic?.rateLimitProvider !== undefined
+        ? { rateLimitProvider: upstreamDiagnostic.rateLimitProvider }
+        : {}),
       ...(upstreamDiagnostic?.rateLimitRemainingRequests !== undefined
         ? {
             rateLimitRemainingRequests:

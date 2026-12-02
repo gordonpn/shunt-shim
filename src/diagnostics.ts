@@ -16,6 +16,7 @@ export interface DiagnosticRecord {
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
+  rateLimitProvider?: "groq" | "gemini";
   rateLimitRemainingRequests?: number;
   rateLimitRemainingTokens?: number;
 }
@@ -34,6 +35,7 @@ export const DIAGNOSTIC_ALLOWLIST: readonly (keyof DiagnosticRecord)[] = [
   "promptTokens",
   "completionTokens",
   "totalTokens",
+  "rateLimitProvider",
   "rateLimitRemainingRequests",
   "rateLimitRemainingTokens",
 ] as const;

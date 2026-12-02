@@ -374,6 +374,44 @@ describe("Private Diagnostics Specification (Task #37 / Story #36)", () => {
       expect(record.fallbackReason).toBe("rate_limit_exceeded");
     });
 
+    it.each([false, true])(
+      "preserves primary quota provenance on a fallback connection failure (headers present: %s)",
+      async (hasHeaders) => {
+        captureFetch(async (url) => {
+          if (isGroqRequest(url)) {
+            return new Response(null, {
+              status: 429,
+              headers: hasHeaders
+                ? {
+                    "x-ratelimit-remaining-requests": "0",
+                    "x-ratelimit-remaining-tokens": "42",
+                  }
+                : {},
+            });
+          }
+          throw new Error("Fallback connection failed");
+        });
+
+        const response = await postChat();
+
+        expect(response.status).toBe(504);
+        const record = requireDefined(capturedRecords[0]);
+        expect(record).toMatchObject({ provider: "gemini", attempts: 2 });
+        expect(record).not.toHaveProperty("upstreamStatus");
+        if (hasHeaders) {
+          expect(record).toMatchObject({
+            rateLimitProvider: "groq",
+            rateLimitRemainingRequests: 0,
+            rateLimitRemainingTokens: 42,
+          });
+        } else {
+          expect(record).not.toHaveProperty("rateLimitProvider");
+          expect(record).not.toHaveProperty("rateLimitRemainingRequests");
+          expect(record).not.toHaveProperty("rateLimitRemainingTokens");
+        }
+      },
+    );
+
     it("emits metadata when total deadline expires during primary", async () => {
       captureFetch(async (_url, init) => {
         return new Promise<Response>((_, reject) => {

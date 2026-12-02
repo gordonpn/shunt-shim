@@ -314,8 +314,9 @@ Every request emits a single structured JSON line upon completion. To safeguard 
 | `promptTokens` | number (optional) | Normalized `usage.prompt_tokens` reported by the upstream completion response. |
 | `completionTokens` | number (optional) | Normalized `usage.completion_tokens` reported by the upstream completion response. |
 | `totalTokens` | number (optional) | Normalized `usage.total_tokens` reported by the upstream completion response. |
-| `rateLimitRemainingRequests` | number (optional) | Parsed `x-ratelimit-remaining-requests` header from the final upstream HTTP response when valid. |
-| `rateLimitRemainingTokens` | number (optional) | Parsed `x-ratelimit-remaining-tokens` header from the final upstream HTTP response when valid. |
+| `rateLimitProvider` | string (optional) | Provider that supplied the quota readings when the fallback failed before returning headers. Otherwise, quota readings belong to `provider`. |
+| `rateLimitRemainingRequests` | number (optional) | Valid `x-ratelimit-remaining-requests` header from the final upstream HTTP response received. |
+| `rateLimitRemainingTokens` | number (optional) | Valid `x-ratelimit-remaining-tokens` header from the final upstream HTTP response received. |
 
 **Privacy Controls and Credential Exclusion:**
 - Payloads, user prompts, system prompts, assistant completions, tool arguments, and tool results are never logged.

@@ -55,6 +55,7 @@ export interface UpstreamDiagnosticMetadata {
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
+  rateLimitProvider?: "groq" | "gemini";
   rateLimitRemainingRequests?: number;
   rateLimitRemainingTokens?: number;
 }
@@ -669,10 +670,13 @@ export async function forwardChatCompletion(
       primaryAttempt.cleanup();
     }
 
+    const primaryRateLimits = primaryResponse
+      ? extractRateLimitMetrics(primaryResponse)
+      : {};
     const primaryStatus = primaryResponse
       ? {
           upstreamStatus: primaryResponse.status,
-          ...extractRateLimitMetrics(primaryResponse),
+          ...primaryRateLimits,
         }
       : {};
 
@@ -854,6 +858,16 @@ export async function forwardChatCompletion(
         signal: fallbackAttempt.signal,
       });
     } catch {
+      const diagnostic = {
+        provider: fallback.name,
+        model: fallback.model,
+        attempts: 2,
+        fallbackReason,
+        ...primaryRateLimits,
+        ...(Object.keys(primaryRateLimits).length > 0
+          ? { rateLimitProvider: primary.name }
+          : {}),
+      };
       if (options?.signal?.aborted) {
         return {
           ok: false,
@@ -863,12 +877,7 @@ export async function forwardChatCompletion(
             "api_error",
             "gateway_timeout",
           ),
-          diagnostic: {
-            provider: fallback.name,
-            model: fallback.model,
-            attempts: 2,
-            fallbackReason,
-          },
+          diagnostic,
         };
       }
       if (
@@ -883,12 +892,7 @@ export async function forwardChatCompletion(
             "api_error",
             "gateway_timeout",
           ),
-          diagnostic: {
-            provider: fallback.name,
-            model: fallback.model,
-            attempts: 2,
-            fallbackReason,
-          },
+          diagnostic,
         };
       }
       return {
@@ -899,12 +903,7 @@ export async function forwardChatCompletion(
           "api_error",
           "gateway_timeout",
         ),
-        diagnostic: {
-          provider: fallback.name,
-          model: fallback.model,
-          attempts: 2,
-          fallbackReason,
-        },
+        diagnostic,
       };
     } finally {
       fallbackAttempt.cleanup();
