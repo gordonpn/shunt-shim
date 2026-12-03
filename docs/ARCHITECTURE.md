@@ -1,6 +1,6 @@
 # Architecture and Design
 
-This document details the system architecture, routing mechanics, protocol normalization, and operational decisions of `shunt-shim`. The Worker service is implemented under [ADR 0001](adr/0001-runtime-target-and-shared-request-bounds.md) and [ADR 0002](adr/0002-model-fallback-and-provider-adaptation-strategy.md).
+This document details the system architecture, routing mechanics, protocol normalization, and operational decisions of `shunt-shim`. The Worker service is implemented under [ADR 0001](adr/0001-runtime-target-and-shared-request-bounds.md) and [ADR 0002](adr/0002-model-fallback-and-provider-adaptation-strategy.md). Other implementation choices are recorded in the [decisions log](decisions.md).
 
 The [compatibility contract](COMPATIBILITY.md) governs the MVP: DeepSeek Review, OpenCodeReview, and PR-Agent enter through one handler with two completion paths. The gateway authenticates one secret via Bearer or `x-api-key`, validates core fields, enforces request bounds, rejects streaming requests with HTTP 400, and dispatches to Groq's OpenAI-compatible endpoint with Google AI Studio's OpenAI-compatible endpoint as fallback.
 
