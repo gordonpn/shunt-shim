@@ -102,6 +102,7 @@ The gateway enforces deterministic bounds across all requests:
 | Parameter / Bound | Value | Enforcement Behavior |
 | :--- | :--- | :--- |
 | Inbound Request Body Limit | 10 MB (10,485,760 bytes) | Rejects oversized requests with HTTP 413 `payload_too_large` before JSON parsing. |
+| Upstream Response Body Limit | 10 MB (10,485,760 bytes) | Successful provider bodies are counted while they are read. Bodies above this ceiling are canceled and return HTTP 502 `bad_gateway` without failover. Outbound provider fetches use `redirect: "error"`. |
 | Shared Context Window Ceiling | 128,000 tokens | Requests exceeding combined character-based prompt estimate (`Math.ceil(chars / 4)`) and requested completion tokens return HTTP 400 `context_length_exceeded`. |
 | Maximum Output Tokens | 8,192 tokens | Supported via `max_tokens` or `max_completion_tokens`. Normalized to single upstream parameter. |
 | Upstream Primary Timeout | 5,000 ms (5 seconds) | Primary attempt timeout. Reaching 5s on primary triggers fallback; non-streaming fallback runs up to the remaining 60s total deadline by default. |

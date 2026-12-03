@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forwardChatCompletion } from "../src/upstream.js";
+import {
+  forwardChatCompletion,
+  readUpstreamResponseJson,
+} from "../src/upstream.js";
 import type { ValidatedChatCompletionRequest } from "../src/validation.js";
 import { groqFixtures } from "./fixtures/factories.js";
 
@@ -174,4 +177,173 @@ describe("Failed upstream response cleanup", () => {
       expect(fetch).toHaveBeenCalledTimes(stage === "primary" ? 1 : 2);
     },
   );
+});
+
+const MAX_UPSTREAM_RESPONSE_BYTES = 10 * 1024 * 1024;
+const oversizedBody = new Uint8Array(MAX_UPSTREAM_RESPONSE_BYTES + 1);
+
+function oversizedSuccess(headers?: Record<string, string>): {
+  response: Response;
+  cancel: ReturnType<typeof vi.fn>;
+} {
+  const cancel = vi.fn();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(oversizedBody);
+      controller.enqueue(new Uint8Array([0x7b]));
+    },
+    cancel,
+  });
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+      },
+    }),
+    cancel,
+  };
+}
+
+describe("Upstream response bounds and redirect refusal", () => {
+  it("parses JSON whose raw body is exactly the supplied ceiling", async () => {
+    const payload = JSON.stringify(groqFixtures.textCompletion);
+    const bytes = new TextEncoder().encode(payload);
+    const parsed = await readUpstreamResponseJson(
+      new Response(bytes),
+      bytes.byteLength,
+    );
+    expect(parsed).toMatchObject({ id: groqFixtures.textCompletion.id });
+  });
+
+  it("rejects a null upstream body as invalid JSON", async () => {
+    await expect(
+      readUpstreamResponseJson(new Response(null), 1),
+    ).rejects.toThrow(SyntaxError);
+  });
+
+  it("cancels the remainder once a chunked body exceeds the supplied ceiling", async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+        controller.enqueue(new TextEncoder().encode("}"));
+      },
+      cancel,
+    });
+    await expect(
+      readUpstreamResponseJson(new Response(stream), 1),
+    ).rejects.toThrow("Upstream provider response exceeded the maximum size");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("returns HTTP 502 for an oversized primary body without failover", async () => {
+    const primary = oversizedSuccess({
+      "x-ratelimit-remaining-requests": "9",
+    });
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(primary.response);
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: false,
+      status: 502,
+      error: {
+        error: {
+          message: "Upstream provider response exceeded the maximum size",
+          type: "invalid_request_error",
+          code: "bad_gateway",
+        },
+      },
+      diagnostic: {
+        provider: "groq",
+        model: "qwen/qwen3.8-27b",
+        attempts: 1,
+        upstreamStatus: 200,
+        rateLimitRemainingRequests: 9,
+      },
+    });
+    expect(result.diagnostic).not.toHaveProperty("fallbackReason");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(primary.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("returns HTTP 502 when fallback succeeds with an oversized body", async () => {
+    const fallback = oversizedSuccess({
+      "x-ratelimit-remaining-tokens": "15",
+    });
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("limited", { status: 429 }))
+      .mockResolvedValueOnce(fallback.response);
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: false,
+      status: 502,
+      error: {
+        error: {
+          message: "Upstream provider response exceeded the maximum size",
+          type: "invalid_request_error",
+          code: "bad_gateway",
+        },
+      },
+      diagnostic: {
+        provider: "gemini",
+        model: "gemini-2.5-flash-lite",
+        attempts: 2,
+        upstreamStatus: 200,
+        fallbackReason: "rate_limit_exceeded",
+        rateLimitRemainingTokens: 15,
+      },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fallback.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("refuses redirects on both provider fetches", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(groqFixtures.textCompletion), {
+          status: 200,
+        }),
+      );
+    const result = await forwardChatCompletion(request, env);
+    expect(result.ok).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({ redirect: "error" });
+    }
+  });
+
+  it("failsover a primary redirect rejection without returning provider credentials", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(
+        new TypeError(`Request cannot follow redirect for ${env.GROQ_API_KEY}`),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(groqFixtures.textCompletion), {
+          status: 200,
+        }),
+      );
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: true,
+      diagnostic: {
+        provider: "gemini",
+        model: "gemini-2.5-flash-lite",
+        attempts: 2,
+        fallbackReason: "network_error",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain(env.GROQ_API_KEY);
+    expect(JSON.stringify(result)).not.toContain(env.GEMINI_API_KEY);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({ redirect: "error" });
+    }
+  });
 });

@@ -158,6 +158,9 @@ function extractRateLimitMetrics(
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
 const DEFAULT_TOTAL_DEADLINE_MS = 60000;
+const MAX_UPSTREAM_RESPONSE_BYTES = 10 * 1024 * 1024;
+const UPSTREAM_RESPONSE_TOO_LARGE_MESSAGE =
+  "Upstream provider response exceeded the maximum size";
 
 // Upstream HTTP 413 indicates per-request/TPM size rejection on smaller free-tier providers (e.g., Groq),
 // while Cloudflare Workers resolves origin/DNS failures to HTTP 530 instead of rejecting fetch().
@@ -566,6 +569,68 @@ function normalizeChoice(
   };
 }
 
+const USAGE_COUNT_KEYS = [
+  "prompt_tokens",
+  "completion_tokens",
+  "total_tokens",
+] as const;
+
+const USAGE_DETAIL_KEYS = [
+  "cached_tokens",
+  "audio_tokens",
+  "reasoning_tokens",
+  "accepted_prediction_tokens",
+  "rejected_prediction_tokens",
+] as const;
+
+const USAGE_DETAIL_FIELDS = [
+  "prompt_tokens_details",
+  "completion_tokens_details",
+] as const;
+
+function copyFiniteCounts(
+  source: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, number> {
+  const copied: Record<string, number> = {};
+  for (const key of keys) {
+    const value = parseNonNegativeNumber(source[key]);
+    if (value !== undefined) {
+      copied[key] = value;
+    }
+  }
+  return copied;
+}
+
+function sanitizeUsageDetails(
+  value: unknown,
+): Record<string, number> | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined;
+  }
+  const copied = copyFiniteCounts(value, USAGE_DETAIL_KEYS);
+  if (Object.keys(copied).length === 0) {
+    return undefined;
+  }
+  return copied;
+}
+
+function sanitizeUsage(usage: unknown): Record<string, unknown> | undefined {
+  if (!isPlainRecord(usage)) {
+    return undefined;
+  }
+  const sanitized: Record<string, unknown> = {
+    ...copyFiniteCounts(usage, USAGE_COUNT_KEYS),
+  };
+  for (const field of USAGE_DETAIL_FIELDS) {
+    const details = sanitizeUsageDetails(usage[field]);
+    if (details !== undefined) {
+      sanitized[field] = details;
+    }
+  }
+  return sanitized;
+}
+
 function normalizeUpstreamResponse(
   rawJson: unknown,
 ): NormalizedChatCompletion | null {
@@ -605,8 +670,9 @@ function normalizeUpstreamResponse(
     choices: normalizedChoices,
   };
 
-  if (typeof record.usage === "object" && record.usage !== null) {
-    completion.usage = record.usage as Record<string, unknown>;
+  const usage = sanitizeUsage(record.usage);
+  if (usage !== undefined) {
+    completion.usage = usage;
   }
 
   return completion;
@@ -635,6 +701,93 @@ function createAbortOrDeadlineResult(
     ok: false,
     status: 504,
     error: createErrorResponse(message, "api_error", "gateway_timeout"),
+    diagnostic: {
+      provider: provider.name,
+      model: provider.model,
+      attempts,
+      ...responseMetadata,
+      ...(fallbackReason !== undefined ? { fallbackReason } : {}),
+    },
+  };
+}
+
+class UpstreamResponseTooLargeError extends Error {
+  constructor() {
+    super(UPSTREAM_RESPONSE_TOO_LARGE_MESSAGE);
+  }
+}
+
+/**
+ * Reads an upstream response body up to a raw byte ceiling and parses JSON.
+ *
+ * @param response - Upstream response whose body is consumed.
+ * @param limit - Maximum number of raw body bytes to accept.
+ * @returns Parsed JSON value.
+ * @throws When the body exceeds the ceiling, reading fails, or JSON is invalid.
+ */
+export async function readUpstreamResponseJson(
+  response: Response,
+  limit: number,
+): Promise<unknown> {
+  const body = response.body;
+  if (body === null) {
+    throw new SyntaxError("Unexpected end of JSON input");
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    totalBytes += value.byteLength;
+    if (totalBytes > limit) {
+      await reader.cancel();
+      throw new UpstreamResponseTooLargeError();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
+  return JSON.parse(text);
+}
+
+function createUpstreamBodyFailureResult(
+  error: unknown,
+  provider: ProviderConfig,
+  attempts: 1 | 2,
+  clientAborted: boolean | undefined,
+  deadlineAborted: boolean,
+  elapsedMs: number,
+  totalDeadlineMs: number,
+  responseMetadata: Pick<
+    UpstreamDiagnosticMetadata,
+    "upstreamStatus" | "rateLimitRemainingRequests" | "rateLimitRemainingTokens"
+  >,
+  fallbackReason?: string,
+): UpstreamCompletionResult {
+  const abortedResult = createAbortOrDeadlineResult(
+    provider,
+    attempts,
+    clientAborted,
+    deadlineAborted,
+    elapsedMs,
+    totalDeadlineMs,
+    responseMetadata,
+    fallbackReason,
+  );
+  if (abortedResult) {
+    return abortedResult;
+  }
+  const message =
+    error instanceof UpstreamResponseTooLargeError
+      ? UPSTREAM_RESPONSE_TOO_LARGE_MESSAGE
+      : "Upstream provider returned malformed JSON";
+  return {
+    ok: false,
+    status: 502,
+    error: createErrorResponse(message, "invalid_request_error", "bad_gateway"),
     diagnostic: {
       provider: provider.name,
       model: provider.model,
@@ -733,6 +886,7 @@ export async function forwardChatCompletion(
           "Content-Type": "application/json",
         },
         body: JSON.stringify(primaryBody),
+        redirect: "error",
         signal: primaryAttempt.signal,
       });
     } catch (err) {
@@ -817,9 +971,13 @@ export async function forwardChatCompletion(
     if (primaryResponse?.ok) {
       let rawJson: unknown;
       try {
-        rawJson = await primaryResponse.json();
-      } catch {
-        const abortedResult = createAbortOrDeadlineResult(
+        rawJson = await readUpstreamResponseJson(
+          primaryResponse,
+          MAX_UPSTREAM_RESPONSE_BYTES,
+        );
+      } catch (error) {
+        return createUpstreamBodyFailureResult(
+          error,
           primary,
           1,
           options?.signal?.aborted,
@@ -828,22 +986,6 @@ export async function forwardChatCompletion(
           totalDeadlineMs,
           primaryStatus,
         );
-        if (abortedResult) return abortedResult;
-        return {
-          ok: false,
-          status: 502,
-          error: createErrorResponse(
-            "Upstream provider returned malformed JSON",
-            "invalid_request_error",
-            "bad_gateway",
-          ),
-          diagnostic: {
-            provider: primary.name,
-            model: primary.model,
-            attempts: 1,
-            ...primaryStatus,
-          },
-        };
       }
 
       const normalized = normalizeUpstreamResponse(rawJson);
@@ -967,6 +1109,7 @@ export async function forwardChatCompletion(
           "Content-Type": "application/json",
         },
         body: JSON.stringify(fallbackBody),
+        redirect: "error",
         signal: fallbackAttempt.signal,
       });
     } catch {
@@ -1051,9 +1194,13 @@ export async function forwardChatCompletion(
     if (fallbackResponse.ok) {
       let rawJson: unknown;
       try {
-        rawJson = await fallbackResponse.json();
-      } catch {
-        const abortedResult = createAbortOrDeadlineResult(
+        rawJson = await readUpstreamResponseJson(
+          fallbackResponse,
+          MAX_UPSTREAM_RESPONSE_BYTES,
+        );
+      } catch (error) {
+        return createUpstreamBodyFailureResult(
+          error,
           fallback,
           2,
           options?.signal?.aborted,
@@ -1063,23 +1210,6 @@ export async function forwardChatCompletion(
           fallbackStatus,
           fallbackReason,
         );
-        if (abortedResult) return abortedResult;
-        return {
-          ok: false,
-          status: 502,
-          error: createErrorResponse(
-            "Upstream provider returned malformed JSON",
-            "invalid_request_error",
-            "bad_gateway",
-          ),
-          diagnostic: {
-            provider: fallback.name,
-            model: fallback.model,
-            attempts: 2,
-            ...fallbackStatus,
-            fallbackReason,
-          },
-        };
       }
 
       const normalized = normalizeUpstreamResponse(rawJson);
