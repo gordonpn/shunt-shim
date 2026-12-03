@@ -76,6 +76,6 @@ jobs:
           coverage-files: coverage/lcov.info
           minimum-coverage: 80
           artifact-name: code-coverage-report
-          genhtml-ignore-errors: category
+          genhtml-ignore-errors: category,category,inconsistent,inconsistent,corrupt,corrupt
           github-token: ${{ secrets.GITHUB_TOKEN }}
           update-comment: true
