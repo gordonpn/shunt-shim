@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   constantTimeTokenEqual,
+  DEFAULT_CLIENT_LABEL,
   matchesAnyGatewayToken,
+  parseGatewayTokenEntries,
   parseGatewayTokens,
+  resolveGatewayClient,
 } from "../src/auth.js";
 import { app } from "../src/index.js";
 
@@ -176,5 +179,48 @@ describe("Multi-token parsing and matching", () => {
       commaOnlyEnv,
     );
     expect(rejected.status).toBe(401);
+  });
+
+  it("parses labeled and unlabeled GATEWAY_TOKENS entries cleanly", () => {
+    expect(parseGatewayTokenEntries(undefined)).toEqual([]);
+    expect(parseGatewayTokenEntries(" , , ")).toEqual([]);
+    expect(
+      parseGatewayTokenEntries(
+        " unlabeled-secret , repo-a:secret-a , repo-b:part1:part2 , repo-dup:secret-a ",
+      ),
+    ).toEqual([
+      { label: DEFAULT_CLIENT_LABEL, token: "unlabeled-secret" },
+      { label: "repo-a", token: "secret-a" },
+      { label: "repo-b", token: "part1:part2" },
+    ]);
+
+    const overlongLabel = `${"a".repeat(65)}:secret-x`;
+    expect(
+      parseGatewayTokenEntries(
+        `repo-a:, :missing-label, bad label!:secret-y, ${overlongLabel}, valid_1.a:good-secret`,
+      ),
+    ).toEqual([{ label: "valid_1.a", token: "good-secret" }]);
+  });
+
+  it("resolves client labels in constant time across all configured entries", async () => {
+    const compare = vi.spyOn(crypto.subtle, "timingSafeEqual");
+    expect(await resolveGatewayClient("any", [])).toBeUndefined();
+    expect(compare).not.toHaveBeenCalled();
+
+    const entries = parseGatewayTokenEntries(
+      "repo-a:secret-a, secret-unlabeled",
+    );
+    expect(await resolveGatewayClient("secret-a", entries)).toBe("repo-a");
+    expect(compare).toHaveBeenCalledTimes(2);
+
+    compare.mockClear();
+    expect(await resolveGatewayClient("secret-unlabeled", entries)).toBe(
+      DEFAULT_CLIENT_LABEL,
+    );
+    expect(compare).toHaveBeenCalledTimes(2);
+
+    compare.mockClear();
+    expect(await resolveGatewayClient("wrong", entries)).toBeUndefined();
+    expect(compare).toHaveBeenCalledTimes(2);
   });
 });

@@ -126,6 +126,13 @@ describe("Deployment and Ingress Verification (Task #38)", () => {
           token: "env-token-123",
         });
 
+        process.env.GATEWAY_TOKENS =
+          " repo-a:labeled-secret-123 , env-token-456 ";
+        expect(parseArgs(["http://localhost:8787"])).toEqual({
+          baseUrl: "http://localhost:8787",
+          token: "labeled-secret-123",
+        });
+
         process.env.GATEWAY_TOKENS = " , ";
         expect(parseArgs(["http://localhost:8787"])).toEqual({
           baseUrl: "http://localhost:8787",

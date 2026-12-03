@@ -2,8 +2,8 @@ import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import {
   constantTimeTokenEqual,
-  matchesAnyGatewayToken,
-  parseGatewayTokens,
+  parseGatewayTokenEntries,
+  resolveGatewayClient,
 } from "./auth.js";
 import { type DiagnosticRecord, emitDiagnostic } from "./diagnostics.js";
 import { type GatewayEnv, validateEnvironment } from "./environment.js";
@@ -18,6 +18,13 @@ import {
 } from "./validation.js";
 
 export {
+  DEFAULT_CLIENT_LABEL,
+  type GatewayTokenEntry,
+  parseGatewayTokenEntries,
+  parseGatewayTokens,
+  resolveGatewayClient,
+} from "./auth.js";
+export {
   DIAGNOSTIC_ALLOWLIST,
   type DiagnosticRecord,
   type DiagnosticSink,
@@ -29,12 +36,10 @@ export {
   setDiagnosticCapture,
   setDiagnosticSink,
 } from "./diagnostics.js";
-
 export {
   type ApiError,
   createErrorResponse,
 } from "./errors.js";
-
 export {
   type ForwardChatCompletionOptions,
   forwardChatCompletion,
@@ -43,7 +48,6 @@ export {
   type UpstreamCompletionResult,
   type UpstreamDiagnosticMetadata,
 } from "./upstream.js";
-
 export {
   MAX_BODY_BYTES,
   type RequestValidationResult,
@@ -60,6 +64,7 @@ export {
 
 export interface GatewayVariables {
   requestId: string;
+  client?: string;
   diagnostic?: UpstreamDiagnosticMetadata;
 }
 
@@ -74,7 +79,7 @@ export type GatewayMiddleware = MiddlewareHandler<{
 }>;
 
 export const authMiddleware: GatewayMiddleware = async (c, next) => {
-  const configuredTokens = parseGatewayTokens(c.env?.GATEWAY_TOKENS);
+  const configuredEntries = parseGatewayTokenEntries(c.env?.GATEWAY_TOKENS);
   const authHeader = c.req.header("Authorization");
   const apiKeyHeader = c.req.header("x-api-key");
 
@@ -125,7 +130,7 @@ export const authMiddleware: GatewayMiddleware = async (c, next) => {
   }
 
   const token = bearerToken ?? trimmedApiKey;
-  if (!token || !(await matchesAnyGatewayToken(token, configuredTokens))) {
+  if (!token) {
     return c.json(
       createErrorResponse(
         "Incorrect or missing API key provided",
@@ -136,6 +141,19 @@ export const authMiddleware: GatewayMiddleware = async (c, next) => {
     );
   }
 
+  const matchedClient = await resolveGatewayClient(token, configuredEntries);
+  if (!matchedClient) {
+    return c.json(
+      createErrorResponse(
+        "Incorrect or missing API key provided",
+        "invalid_request_error",
+        "invalid_api_key",
+      ),
+      401,
+    );
+  }
+
+  c.set("client", matchedClient);
   return await next();
 };
 
@@ -173,10 +191,12 @@ export const diagnosticsMiddleware: GatewayMiddleware = async (c, next) => {
     const status = c.res.status;
     c.res.headers.set("x-request-id", requestId);
 
+    const client = c.get("client");
     const upstreamDiagnostic = c.get("diagnostic");
     const record: DiagnosticRecord = {
       timestamp: new Date().toISOString(),
       requestId,
+      ...(client !== undefined ? { client } : {}),
       status,
       latencyMs,
       ...(upstreamDiagnostic?.upstreamStatus !== undefined
@@ -193,6 +213,30 @@ export const diagnosticsMiddleware: GatewayMiddleware = async (c, next) => {
         : {}),
       ...(upstreamDiagnostic?.attempts !== undefined
         ? { attempts: upstreamDiagnostic.attempts }
+        : {}),
+      ...(upstreamDiagnostic?.promptTokens !== undefined
+        ? { promptTokens: upstreamDiagnostic.promptTokens }
+        : {}),
+      ...(upstreamDiagnostic?.completionTokens !== undefined
+        ? { completionTokens: upstreamDiagnostic.completionTokens }
+        : {}),
+      ...(upstreamDiagnostic?.totalTokens !== undefined
+        ? { totalTokens: upstreamDiagnostic.totalTokens }
+        : {}),
+      ...(upstreamDiagnostic?.rateLimitProvider !== undefined
+        ? { rateLimitProvider: upstreamDiagnostic.rateLimitProvider }
+        : {}),
+      ...(upstreamDiagnostic?.rateLimitRemainingRequests !== undefined
+        ? {
+            rateLimitRemainingRequests:
+              upstreamDiagnostic.rateLimitRemainingRequests,
+          }
+        : {}),
+      ...(upstreamDiagnostic?.rateLimitRemainingTokens !== undefined
+        ? {
+            rateLimitRemainingTokens:
+              upstreamDiagnostic.rateLimitRemainingTokens,
+          }
         : {}),
     };
 

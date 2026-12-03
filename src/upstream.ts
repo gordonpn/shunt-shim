@@ -52,6 +52,12 @@ export interface UpstreamDiagnosticMetadata {
   attempts?: number;
   upstreamStatus?: number;
   fallbackReason?: string | undefined;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  rateLimitProvider?: "groq" | "gemini";
+  rateLimitRemainingRequests?: number;
+  rateLimitRemainingTokens?: number;
 }
 
 /**
@@ -88,6 +94,66 @@ function getRetryHeaders(response: Response): Record<string, string> {
     if (value !== null) headers[name] = value;
   }
   return headers;
+}
+
+function parseNonNegativeNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+  return undefined;
+}
+
+function extractUsageMetrics(
+  usage: Record<string, unknown> | undefined,
+): Pick<
+  UpstreamDiagnosticMetadata,
+  "promptTokens" | "completionTokens" | "totalTokens"
+> {
+  if (!usage) {
+    return {};
+  }
+  const promptTokens = parseNonNegativeNumber(usage.prompt_tokens);
+  const completionTokens = parseNonNegativeNumber(usage.completion_tokens);
+  const totalTokens = parseNonNegativeNumber(usage.total_tokens);
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
+}
+
+function parseNonNegativeHeaderInt(value: string | null): number | undefined {
+  if (value === null) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function extractRateLimitMetrics(
+  response: Response,
+): Pick<
+  UpstreamDiagnosticMetadata,
+  "rateLimitRemainingRequests" | "rateLimitRemainingTokens"
+> {
+  const remainingRequests = parseNonNegativeHeaderInt(
+    response.headers.get("x-ratelimit-remaining-requests"),
+  );
+  const remainingTokens = parseNonNegativeHeaderInt(
+    response.headers.get("x-ratelimit-remaining-tokens"),
+  );
+  return {
+    ...(remainingRequests !== undefined
+      ? { rateLimitRemainingRequests: remainingRequests }
+      : {}),
+    ...(remainingTokens !== undefined
+      ? { rateLimitRemainingTokens: remainingTokens }
+      : {}),
+  };
 }
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
@@ -441,7 +507,10 @@ function createAbortOrDeadlineResult(
   deadlineAborted: boolean,
   elapsedMs: number,
   totalDeadlineMs: number,
-  upstreamStatus: number,
+  responseMetadata: Pick<
+    UpstreamDiagnosticMetadata,
+    "upstreamStatus" | "rateLimitRemainingRequests" | "rateLimitRemainingTokens"
+  >,
   fallbackReason?: string,
 ): UpstreamCompletionResult | undefined {
   if (!clientAborted && !deadlineAborted && elapsedMs < totalDeadlineMs) {
@@ -458,7 +527,7 @@ function createAbortOrDeadlineResult(
       provider: provider.name,
       model: provider.model,
       attempts,
-      upstreamStatus,
+      ...responseMetadata,
       ...(fallbackReason !== undefined ? { fallbackReason } : {}),
     },
   };
@@ -601,8 +670,14 @@ export async function forwardChatCompletion(
       primaryAttempt.cleanup();
     }
 
+    const primaryRateLimits = primaryResponse
+      ? extractRateLimitMetrics(primaryResponse)
+      : {};
     const primaryStatus = primaryResponse
-      ? { upstreamStatus: primaryResponse.status }
+      ? {
+          upstreamStatus: primaryResponse.status,
+          ...primaryRateLimits,
+        }
       : {};
 
     if (primaryResponse && !primaryResponse.ok) {
@@ -639,7 +714,7 @@ export async function forwardChatCompletion(
           deadlineController.signal.aborted,
           Date.now() - startTime,
           totalDeadlineMs,
-          primaryResponse.status,
+          primaryStatus,
         );
         if (abortedResult) return abortedResult;
         return {
@@ -686,6 +761,7 @@ export async function forwardChatCompletion(
           model: primary.model,
           attempts: 1,
           ...primaryStatus,
+          ...extractUsageMetrics(normalized.usage),
         },
       };
     }
@@ -782,6 +858,16 @@ export async function forwardChatCompletion(
         signal: fallbackAttempt.signal,
       });
     } catch {
+      const diagnostic = {
+        provider: fallback.name,
+        model: fallback.model,
+        attempts: 2,
+        fallbackReason,
+        ...primaryRateLimits,
+        ...(Object.keys(primaryRateLimits).length > 0
+          ? { rateLimitProvider: primary.name }
+          : {}),
+      };
       if (options?.signal?.aborted) {
         return {
           ok: false,
@@ -791,12 +877,7 @@ export async function forwardChatCompletion(
             "api_error",
             "gateway_timeout",
           ),
-          diagnostic: {
-            provider: fallback.name,
-            model: fallback.model,
-            attempts: 2,
-            fallbackReason,
-          },
+          diagnostic,
         };
       }
       if (
@@ -811,12 +892,7 @@ export async function forwardChatCompletion(
             "api_error",
             "gateway_timeout",
           ),
-          diagnostic: {
-            provider: fallback.name,
-            model: fallback.model,
-            attempts: 2,
-            fallbackReason,
-          },
+          diagnostic,
         };
       }
       return {
@@ -827,16 +903,16 @@ export async function forwardChatCompletion(
           "api_error",
           "gateway_timeout",
         ),
-        diagnostic: {
-          provider: fallback.name,
-          model: fallback.model,
-          attempts: 2,
-          fallbackReason,
-        },
+        diagnostic,
       };
     } finally {
       fallbackAttempt.cleanup();
     }
+
+    const fallbackStatus = {
+      upstreamStatus: fallbackResponse.status,
+      ...extractRateLimitMetrics(fallbackResponse),
+    };
 
     if (!fallbackResponse.ok) {
       await cancelErrorBody(fallbackResponse, cleanupSignal);
@@ -854,7 +930,7 @@ export async function forwardChatCompletion(
             model: fallback.model,
             attempts: 2,
             fallbackReason,
-            upstreamStatus: fallbackResponse.status,
+            ...fallbackStatus,
           },
         };
       }
@@ -872,7 +948,7 @@ export async function forwardChatCompletion(
           deadlineController.signal.aborted,
           Date.now() - startTime,
           totalDeadlineMs,
-          fallbackResponse.status,
+          fallbackStatus,
           fallbackReason,
         );
         if (abortedResult) return abortedResult;
@@ -888,7 +964,7 @@ export async function forwardChatCompletion(
             provider: fallback.name,
             model: fallback.model,
             attempts: 2,
-            upstreamStatus: fallbackResponse.status,
+            ...fallbackStatus,
             fallbackReason,
           },
         };
@@ -908,7 +984,7 @@ export async function forwardChatCompletion(
             provider: fallback.name,
             model: fallback.model,
             attempts: 2,
-            upstreamStatus: fallbackResponse.status,
+            ...fallbackStatus,
             fallbackReason,
           },
         };
@@ -921,7 +997,8 @@ export async function forwardChatCompletion(
           provider: fallback.name,
           model: fallback.model,
           attempts: 2,
-          upstreamStatus: fallbackResponse.status,
+          ...fallbackStatus,
+          ...extractUsageMetrics(normalized.usage),
           fallbackReason,
         },
       };
@@ -941,7 +1018,7 @@ export async function forwardChatCompletion(
           provider: fallback.name,
           model: fallback.model,
           attempts: 2,
-          upstreamStatus: fallbackResponse.status,
+          ...fallbackStatus,
           fallbackReason,
         },
       };
@@ -961,7 +1038,7 @@ export async function forwardChatCompletion(
           provider: fallback.name,
           model: fallback.model,
           attempts: 2,
-          upstreamStatus: fallbackResponse.status,
+          ...fallbackStatus,
           fallbackReason,
         },
       };
@@ -979,7 +1056,7 @@ export async function forwardChatCompletion(
         provider: fallback.name,
         model: fallback.model,
         attempts: 2,
-        upstreamStatus: fallbackResponse.status,
+        ...fallbackStatus,
         fallbackReason,
       },
     };

@@ -303,6 +303,7 @@ Every request emits a single structured JSON line upon completion. To safeguard 
 |---|---|---|
 | `timestamp` | string | ISO 8601 UTC timestamp of request completion. |
 | `requestId` | string | Correlation identifier from `x-request-id` header or generated UUID. |
+| `client` | string (optional) | Configured token label from `GATEWAY_TOKENS` (`"default"` for unlabeled tokens). Omitted when unauthenticated. |
 | `status` | number | Gateway HTTP response status code. |
 | `upstreamStatus` | number (optional) | Final attempted provider HTTP status. Omitted before dispatch or when that attempt received no HTTP response. |
 | `latencyMs` | number | Total request execution duration in milliseconds. |
@@ -310,6 +311,12 @@ Every request emits a single structured JSON line upon completion. To safeguard 
 | `model` | string (optional) | Concrete upstream model name. Omitted on pre-dispatch rejections. |
 | `fallbackReason` | string (optional) | Reason triggering fallback dispatch (`payload_too_large`, `rate_limit_exceeded`, `service_unavailable`, `origin_dns_error`, `connection_timeout`, `network_error`). |
 | `attempts` | number (optional) | Count of upstream dispatch attempts executed (`0`, `1`, or `2`). |
+| `promptTokens` | number (optional) | Normalized `usage.prompt_tokens` reported by the upstream completion response. |
+| `completionTokens` | number (optional) | Normalized `usage.completion_tokens` reported by the upstream completion response. |
+| `totalTokens` | number (optional) | Normalized `usage.total_tokens` reported by the upstream completion response. |
+| `rateLimitProvider` | string (optional) | Provider that supplied the quota readings when the fallback failed before returning headers. Otherwise, quota readings belong to `provider`. |
+| `rateLimitRemainingRequests` | number (optional) | Valid `x-ratelimit-remaining-requests` header from the final upstream HTTP response received. |
+| `rateLimitRemainingTokens` | number (optional) | Valid `x-ratelimit-remaining-tokens` header from the final upstream HTTP response received. |
 
 **Privacy Controls and Credential Exclusion:**
 - Payloads, user prompts, system prompts, assistant completions, tool arguments, and tool results are never logged.
