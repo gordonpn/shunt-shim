@@ -90,3 +90,6 @@ Probing tool calling with a function declaration (`get_file_diff`):
   - `required`: HTTP 200, forces tool invocation (`finish_reason: "tool_calls"`).
   - Named function (`{"type": "function", "function": {"name": "..."}}`): HTTP 200, forces specific tool invocation.
   - `none`: HTTP 200, honors `none` and emits text without calling tool (`finish_reason: "length"` or `"stop"`).
+- **Tool Parameter Schema Sanitization**:
+  - Gemini rejects several standard JSON Schema keywords that callers and coding agents emit in `tools[].function.parameters` (`$schema`, `$id`, `$ref`, `$defs`, `definitions`, `additionalProperties`, `patternProperties`, `propertyNames`, `examples`, `default`, `const`, `exclusiveMinimum`, `exclusiveMaximum`, `unevaluatedProperties`, `if`, `then`, `else`, `not`, `dependentRequired`, `dependentSchemas`), unsupported `format` values outside `enum` and `date-time`, and nullable `type` arrays (such as `["string", "null"]`).
+  - Before dispatching to Gemini (on fallback or `PRIMARY_PROVIDER="gemini"`), `shunt-shim` strips those unsupported schema keys and formats and reduces nullable `type` arrays to their first non-null type (or `"string"` when none exists), while preserving all parameter names verbatim inside `properties` and leaving Groq payloads unchanged.
