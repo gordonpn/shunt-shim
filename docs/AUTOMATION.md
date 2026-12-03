@@ -40,7 +40,10 @@ receive an LCOV report with an 80 percent minimum. The reporter is
 `zgosalvez/github-actions-report-lcov` v7.2.3. Before it summarizes, it adds a
 line record for each branch-only line: the line is hit when a branch was taken
 and missed otherwise. Line records Vitest already wrote, including uncovered
-lines, stay unchanged, and the Vitest coverage gate is unchanged. Configure
+lines, stay unchanged, and the Vitest coverage gate is unchanged. The report
+step ignores genhtml category `UNK` because Vitest emits that branch category
+and current genhtml treats it as an error. That ignore list does not hide
+missing line or branch records. Configure
 repository access in Codecov before expecting successful uploads.
 
 ## CodeQL
