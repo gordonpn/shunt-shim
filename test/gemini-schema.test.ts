@@ -127,6 +127,17 @@ describe("Gemini Tool Schema Sanitization", () => {
       type: "object",
       properties: null,
     });
+
+    const protoInput = JSON.parse(
+      '{"type":"object","properties":{"__proto__":{"type":["string","null"],"default":"fallback"}},"required":["__proto__"]}',
+    ) as unknown;
+    const protoSanitized = sanitizeGeminiSchema(protoInput) as {
+      properties: Record<string, unknown>;
+    };
+    expect(Object.hasOwn(protoSanitized.properties, "__proto__")).toBe(true);
+    expect(JSON.stringify(protoSanitized)).toBe(
+      '{"type":"object","properties":{"__proto__":{"type":"string"}},"required":["__proto__"]}',
+    );
   });
 
   it("keeps Groq tool schemas intact and sanitizes Gemini payloads on fallback and primary paths", async () => {

@@ -316,6 +316,19 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function setOwnProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function sanitizeGeminiSchemaObject(
   schema: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -341,12 +354,12 @@ function sanitizeGeminiSchemaObject(
     if (key === "properties" && isPlainRecord(entry)) {
       const props: Record<string, unknown> = {};
       for (const [propName, propSchema] of Object.entries(entry)) {
-        props[propName] = sanitizeGeminiSchema(propSchema);
+        setOwnProperty(props, propName, sanitizeGeminiSchema(propSchema));
       }
       sanitized.properties = props;
       continue;
     }
-    sanitized[key] = sanitizeGeminiSchema(entry);
+    setOwnProperty(sanitized, key, sanitizeGeminiSchema(entry));
   }
   return sanitized;
 }
