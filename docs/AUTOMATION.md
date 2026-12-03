@@ -36,8 +36,12 @@ Coverage runs on PRs and main pushes after both pnpm project files exist. The
 test:coverage script must write coverage/lcov.info. Codecov uses the current
 repository slug, with CODECOV_TOKEN when configured or its OIDC path otherwise.
 Codecov upload errors remain non-blocking as in SnapTally; same-repository PRs
-receive an LCOV report with an 80 percent minimum. Configure repository access
-in Codecov before expecting successful uploads.
+receive an LCOV report with an 80 percent minimum. The reporter is
+`zgosalvez/github-actions-report-lcov` v7.2.3. Before it summarizes, it adds a
+line record for each branch-only line: the line is hit when a branch was taken
+and missed otherwise. Line records Vitest already wrote, including uncovered
+lines, stay unchanged, and the Vitest coverage gate is unchanged. Configure
+repository access in Codecov before expecting successful uploads.
 
 ## CodeQL
 
