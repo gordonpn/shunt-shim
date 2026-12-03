@@ -287,12 +287,121 @@ interface UpstreamRequestBody {
   stream: boolean;
 }
 
+const GEMINI_UNSUPPORTED_SCHEMA_KEYS = new Set([
+  "$schema",
+  "$id",
+  "$ref",
+  "$defs",
+  "definitions",
+  "additionalProperties",
+  "patternProperties",
+  "propertyNames",
+  "examples",
+  "default",
+  "const",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "unevaluatedProperties",
+  "if",
+  "then",
+  "else",
+  "not",
+  "dependentRequired",
+  "dependentSchemas",
+]);
+
+const GEMINI_SUPPORTED_FORMATS = new Set(["enum", "date-time"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function setOwnProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function sanitizeGeminiSchemaObject(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(schema)) {
+    if (GEMINI_UNSUPPORTED_SCHEMA_KEYS.has(key)) {
+      continue;
+    }
+    if (
+      key === "format" &&
+      typeof entry === "string" &&
+      !GEMINI_SUPPORTED_FORMATS.has(entry)
+    ) {
+      continue;
+    }
+    if (key === "type" && Array.isArray(entry)) {
+      const nonNullType = entry.find(
+        (item): item is string => typeof item === "string" && item !== "null",
+      );
+      sanitized.type = nonNullType ?? "string";
+      continue;
+    }
+    if (key === "properties" && isPlainRecord(entry)) {
+      const props: Record<string, unknown> = {};
+      for (const [propName, propSchema] of Object.entries(entry)) {
+        setOwnProperty(props, propName, sanitizeGeminiSchema(propSchema));
+      }
+      sanitized.properties = props;
+      continue;
+    }
+    setOwnProperty(sanitized, key, sanitizeGeminiSchema(entry));
+  }
+  return sanitized;
+}
+
+/**
+ * Strips JSON Schema keywords and format extensions rejected by Gemini's OpenAI
+ * compatibility endpoint without mutating caller tool definitions.
+ *
+ * @param value - Arbitrary JSON Schema node from an OpenAI tool parameter definition.
+ * @returns Sanitized copy safe to dispatch to Gemini.
+ */
+export function sanitizeGeminiSchema(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sanitizeGeminiSchema);
+  }
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  return sanitizeGeminiSchemaObject(value);
+}
+
+function sanitizeToolsForGemini(tools: ValidatedTool[]): ValidatedTool[] {
+  return tools.map((tool) => {
+    if (tool.function.parameters === undefined) {
+      return tool;
+    }
+    return {
+      ...tool,
+      function: {
+        ...tool.function,
+        parameters: sanitizeGeminiSchemaObject(tool.function.parameters),
+      },
+    };
+  });
+}
+
 function buildUpstreamRequestBody(
   req: ValidatedChatCompletionRequest,
-  model: string,
+  provider: ProviderConfig,
 ): UpstreamRequestBody {
   const body: UpstreamRequestBody = {
-    model,
+    model: provider.model,
     messages: req.messages,
     stream: false,
   };
@@ -308,7 +417,10 @@ function buildUpstreamRequestBody(
   }
 
   if (req.tools !== undefined && req.tools.length > 0) {
-    body.tools = req.tools;
+    body.tools =
+      provider.name === "gemini"
+        ? sanitizeToolsForGemini(req.tools)
+        : req.tools;
   }
 
   if (req.tool_choice !== undefined) {
@@ -609,7 +721,7 @@ export async function forwardChatCompletion(
       primaryAttemptTimeoutMs,
     );
 
-    const primaryBody = buildUpstreamRequestBody(req, primary.model);
+    const primaryBody = buildUpstreamRequestBody(req, primary);
     let primaryResponse: Response | undefined;
     let isPrimaryEligibleFailure = false;
 
@@ -845,7 +957,7 @@ export async function forwardChatCompletion(
       fallbackTimeoutMs,
     );
 
-    const fallbackBody = buildUpstreamRequestBody(req, fallback.model);
+    const fallbackBody = buildUpstreamRequestBody(req, fallback);
     let fallbackResponse: Response;
     try {
       fallbackResponse = await fetch(fallback.targetUrl, {
