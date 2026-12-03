@@ -79,6 +79,39 @@ function createValidChatRequest(
   };
 }
 
+function createSameNameReadFileCalls(): ToolCall[] {
+  return [
+    {
+      id: "call_a",
+      type: "function",
+      function: { name: "read_file", arguments: '{"path":"src/a.ts"}' },
+    },
+    {
+      id: "call_b",
+      type: "function",
+      function: { name: "read_file", arguments: '{"path":"src/b.ts"}' },
+    },
+  ];
+}
+
+function createSameNameReadFileCycle(
+  toolResults: Array<{ tool_call_id: string; content: string }>,
+): ChatMessage[] {
+  return [
+    createValidMessage(),
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: createSameNameReadFileCalls(),
+    },
+    ...toolResults.map((toolResult) => ({
+      role: "tool" as const,
+      tool_call_id: toolResult.tool_call_id,
+      content: toolResult.content,
+    })),
+  ];
+}
+
 const mockEnv: GatewayEnv = {
   GATEWAY_TOKENS: "test-gateway-token",
   GROQ_API_KEY: "mock-groq-key",
@@ -778,6 +811,58 @@ describe("Request Validation Specification (Subtask #17 / Story #15)", () => {
       });
       const res = await postChat(req);
       expect(res.status).toBe(200);
+    });
+
+    it("accepts same-name parallel tool calls with distinct ids and preserves them upstream", async () => {
+      const toolResults = [
+        { tool_call_id: "call_a", content: "contents of src/a.ts" },
+        { tool_call_id: "call_b", content: "contents of src/b.ts" },
+      ];
+      const req = createValidChatRequest({
+        messages: createSameNameReadFileCycle(toolResults),
+      });
+      const res = await postChat(req);
+      expect(res.status).toBe(200);
+
+      const fetchMock = vi.mocked(globalThis.fetch);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const upstreamBody = fetchMock.mock.calls[0]?.[1]?.body;
+      if (typeof upstreamBody !== "string") {
+        throw new Error("Expected upstream request body to be a JSON string");
+      }
+      const calledBody = JSON.parse(upstreamBody) as { messages: unknown };
+      expect(calledBody.messages).toEqual([
+        createValidMessage(),
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: createSameNameReadFileCalls(),
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_a",
+          content: "contents of src/a.ts",
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_b",
+          content: "contents of src/b.ts",
+        },
+      ]);
+    });
+
+    it("rejects the same conversation when one tool_call_id matches nothing and does not dispatch", async () => {
+      const req = createValidChatRequest({
+        messages: createSameNameReadFileCycle([
+          { tool_call_id: "call_a", content: "contents of src/a.ts" },
+          { tool_call_id: "call_missing", content: "contents of src/b.ts" },
+        ]),
+      });
+      const res = await postChat(req);
+      expect(res.status).toBe(400);
+      const json = (await res.json()) as ApiError;
+      expect(json.error.param).toBe("tool_call_id");
+      expect(vi.mocked(globalThis.fetch)).not.toHaveBeenCalled();
     });
   });
 
