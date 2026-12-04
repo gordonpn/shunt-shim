@@ -52,6 +52,10 @@ jobs:
         if: steps.eligibility.outputs.eligible == 'true'
         run: bash .github/scripts/check-review-credentials.sh
 
+      - name: Verify review output parser
+        if: steps.eligibility.outputs.eligible == 'true'
+        run: bash .github/scripts/test-pr-agent-output.sh
+
       - name: PR Agent Action (Gateway)
         if: steps.eligibility.outputs.eligible == 'true' && env.REVIEW_GATEWAY_TOKEN != ''
         uses: docker://pragent/pr-agent:github_action@sha256:31b9aac6ab067bada9a0c1b001d30ebc500ea4487e00a93c18c59b9ef5fa66db

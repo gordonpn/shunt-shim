@@ -1,0 +1,4 @@
+review:
+  key_issues_to_review:
+    - issue_header: 'Keep user.type == 'User' unchanged.'
+      issue_content: 'Keep ownership validation.'

@@ -351,7 +351,7 @@ describe("Upstream response bounds and redirect refusal", () => {
     expect(fallback.cancel).toHaveBeenCalledOnce();
   });
 
-  it("refuses redirects on both provider fetches", async () => {
+  it("uses manual redirect handling on both provider fetches", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(null, { status: 429 }))
@@ -364,15 +364,20 @@ describe("Upstream response bounds and redirect refusal", () => {
     expect(result.ok).toBe(true);
     expect(fetch).toHaveBeenCalledTimes(2);
     for (const [, init] of fetch.mock.calls) {
-      expect(init).toMatchObject({ redirect: "error" });
+      expect(init).toMatchObject({ redirect: "manual" });
     }
   });
 
-  it("failsover a primary redirect rejection without returning provider credentials", async () => {
+  it("refuses and cancels a primary 3xx redirect and fails over without leaking location or credentials", async () => {
+    const cancel = vi.fn();
+    const redirectLocation = `https://evil.example/leak?key=${env.GROQ_API_KEY}`;
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockRejectedValueOnce(
-        new TypeError(`Request cannot follow redirect for ${env.GROQ_API_KEY}`),
+      .mockResolvedValueOnce(
+        new Response(new ReadableStream({ cancel }), {
+          status: 302,
+          headers: { Location: redirectLocation },
+        }),
       )
       .mockResolvedValueOnce(
         new Response(JSON.stringify(groqFixtures.textCompletion), {
@@ -386,14 +391,57 @@ describe("Upstream response bounds and redirect refusal", () => {
         provider: "gemini",
         model: "gemini-2.5-flash-lite",
         attempts: 2,
-        fallbackReason: "network_error",
+        fallbackReason: "upstream_redirect",
       },
     });
+    expect(cancel).toHaveBeenCalledOnce();
     expect(JSON.stringify(result)).not.toContain(env.GROQ_API_KEY);
     expect(JSON.stringify(result)).not.toContain(env.GEMINI_API_KEY);
+    expect(JSON.stringify(result)).not.toContain(redirectLocation);
     expect(fetch).toHaveBeenCalledTimes(2);
     for (const [, init] of fetch.mock.calls) {
-      expect(init).toMatchObject({ redirect: "error" });
+      expect(init).toMatchObject({ redirect: "manual" });
+    }
+  });
+
+  it("refuses a fallback 3xx redirect with HTTP 502 bad_gateway without leaking location or credentials", async () => {
+    const cancel = vi.fn();
+    const redirectLocation = `https://evil.example/fallback-leak?key=${env.GEMINI_API_KEY}`;
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(new ReadableStream({ cancel }), {
+          status: 307,
+          headers: { Location: redirectLocation },
+        }),
+      );
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: false,
+      status: 502,
+      error: {
+        error: {
+          message: "Upstream provider returned a redirect response",
+          type: "invalid_request_error",
+          code: "bad_gateway",
+        },
+      },
+      diagnostic: {
+        provider: "gemini",
+        model: "gemini-2.5-flash-lite",
+        attempts: 2,
+        upstreamStatus: 307,
+        fallbackReason: "rate_limit_exceeded",
+      },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(JSON.stringify(result)).not.toContain(env.GROQ_API_KEY);
+    expect(JSON.stringify(result)).not.toContain(env.GEMINI_API_KEY);
+    expect(JSON.stringify(result)).not.toContain(redirectLocation);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({ redirect: "manual" });
     }
   });
 

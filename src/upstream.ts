@@ -171,7 +171,16 @@ const ELIGIBLE_PRIMARY_FAILURE_REASONS = new Map<number, string>([
   [530, "origin_dns_error"],
 ]);
 
+const REDIRECT_STATUS_CODES = new Set([300, 301, 302, 303, 307, 308]);
+
+function isRedirectStatus(status: number): boolean {
+  return REDIRECT_STATUS_CODES.has(status);
+}
+
 function getPrimaryFailureReason(status: number): string | undefined {
+  if (isRedirectStatus(status)) {
+    return "upstream_redirect";
+  }
   return ELIGIBLE_PRIMARY_FAILURE_REASONS.get(status);
 }
 
@@ -895,7 +904,7 @@ export async function forwardChatCompletion(
           "Content-Type": "application/json",
         },
         body: JSON.stringify(primaryBody),
-        redirect: "error",
+        redirect: "manual",
         signal: primaryAttempt.signal,
       });
     } catch (err) {
@@ -1119,7 +1128,7 @@ export async function forwardChatCompletion(
           "Content-Type": "application/json",
         },
         body: JSON.stringify(fallbackBody),
-        redirect: "error",
+        redirect: "manual",
         signal: fallbackAttempt.signal,
       });
     } catch {
@@ -1286,6 +1295,25 @@ export async function forwardChatCompletion(
           "All upstream providers are currently unavailable",
           "api_error",
           "service_unavailable",
+        ),
+        diagnostic: {
+          provider: fallback.name,
+          model: fallback.model,
+          attempts: 2,
+          ...fallbackStatus,
+          fallbackReason,
+        },
+      };
+    }
+
+    if (isRedirectStatus(fallbackResponse.status)) {
+      return {
+        ok: false,
+        status: 502,
+        error: createErrorResponse(
+          "Upstream provider returned a redirect response",
+          "invalid_request_error",
+          "bad_gateway",
         ),
         diagnostic: {
           provider: fallback.name,

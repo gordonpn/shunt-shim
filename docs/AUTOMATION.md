@@ -115,6 +115,23 @@ architecture review, challenging unneeded complexity or abstractions against
 documented repository architecture and structuring findings into its review
 schema.
 
+Review prose uses indented YAML literal block scalars so quoted source and
+punctuation stay inside the field. Automatic PR reviews and comment-triggered
+reviews both use PR-Agent settings from the default branch. Prompt changes
+take effect after merge, so a PR cannot change its own prompt through
+`.pr_agent.toml`. `just test-pr-agent-output` requires Docker and runs sanitized
+fixtures in the same pinned image without network access or credentials. It
+checks that quoted code survives parsing and that malformed or empty mappings
+fail. The fixture calls the pinned image's internal review parser so that image
+upgrades expose parser changes during verification.
+
+| Output option | Evidence and trade-off |
+| --- | --- |
+| Raw YAML with literal block scalars | The pinned parser accepted the quoted-code fixture without altering its contents. This keeps the existing review schema and both provider routes. Prompt instructions reduce serialization errors, and invalid output still fails. |
+| One fenced YAML document | The pinned parser can unwrap a single fence, but the failed run produced a stray fence and could not parse the resulting document. Omitting fences removes that wrapper failure without changing the review schema. |
+| Provider-enforced JSON or JSON Schema | The pinned review request supplies prompts and temperature without a structured-response parameter. Enforcing a schema would need reviewer and provider-path changes, including gateway compatibility verification. |
+| A different model or an additional model attempt | Model routing and fallback are available, but a model change would affect latency and quota without establishing a stricter output contract. Both configured routes already use the same YAML review parser. |
+
 ## Continuous deployment and preview environments
 
 Continuous deployment runs via `.github/workflows/deploy.yml`. It requires `package.json`, `pnpm-lock.yaml`, and `wrangler.jsonc` before initiating deployment jobs.
