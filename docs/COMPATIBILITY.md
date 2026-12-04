@@ -57,6 +57,8 @@ this does not claim constant-time execution for the entire request.
 - Support optional finite temperature in the verified shared range and positive
   integer output limits. Accept both
   `max_tokens` and `max_completion_tokens`; the latter wins when both are valid.
+  If neither is supplied, reserve 8,192 output tokens in the combined context
+  estimate and send that limit as `max_completion_tokens`.
   Validate both supplied values and map exactly one winning limit to each upstream's supported
   field. Account verification confirms Gemini rejects requests containing both fields with
   HTTP 400 (`max_tokens and max_completion_tokens cannot both be set`), making dispatch
@@ -81,7 +83,7 @@ extensions at dispatch. Native Anthropic adapters and a general provider IR are 
 | Parameter / Bound | Value | Units | Enforcement Behavior |
 | :--- | :--- | :--- | :--- |
 | Inbound Request Body Limit | 10,485,760 | bytes (10 MB) | Immediate HTTP 413 `payload_too_large` response prior to JSON parse; zero upstream dispatch. On the Workers Free plan (10 ms CPU limit), parsing near-limit payloads will be benchmarked; streaming parsing or payload ceiling calibration applies if parsing approaches CPU budget. |
-| Shared Context Window Ceiling | 128,000 | tokens | Combined prompt and requested output limit (`prompt_tokens + max_completion_tokens <= 128,000`). Bounded by Groq context on pinned primary model `qwen/qwen3.8-27b` (128k context). PR-Agent configured with `config.custom_model_max_tokens=128000`. Combined token requests exceeding 128k return HTTP 400 `context_length_exceeded` prior to upstream dispatch. |
+| Shared Context Window Ceiling | 128,000 | tokens | Combined estimated prompt tokens and effective output limit. Bounded by Groq context on pinned primary model `qwen/qwen3.8-27b` (128k context). PR-Agent configured with `config.custom_model_max_tokens=128000`. Combined token requests exceeding 128k return HTTP 400 `context_length_exceeded` prior to upstream dispatch. |
 | Max Output Tokens Bound | 8,192 | tokens | Accepted in `max_tokens` or `max_completion_tokens`. Both Groq and Gemini support up to 8,192 completion tokens. |
 | Upstream Primary / Fallback Timeout | 5,000 / 60,000 remaining | ms (5s / <=60s) | Primary attempt connection and response-header timeout is 5,000 ms (5s); reaching 5s on Attempt 1 triggers fallback. Without streaming SSE, fallback runs up to the remaining 60s total deadline unless `connectTimeoutMs` is explicitly overridden. |
 | Total Gateway Deadline | 60,000 | ms (60s) | Bounded wall-clock deadline across all attempts. Expiration before response commitment terminates request with HTTP 504 `gateway_timeout`. |

@@ -1050,8 +1050,72 @@ describe("Request Validation Specification (Subtask #17 / Story #15)", () => {
   });
 
   describe("Token Limits & Precedence Validation (HTTP 400 invalid_request_error)", () => {
+    it.each([
+      ["/v1/chat/completions", {}, { max_completion_tokens: 8192 }],
+      ["/chat/completions", {}, { max_completion_tokens: 8192 }],
+      ["/v1/chat/completions", { max_tokens: 8192 }, { max_tokens: 8192 }],
+      [
+        "/v1/chat/completions",
+        { max_completion_tokens: 8192 },
+        { max_completion_tokens: 8192 },
+      ],
+      [
+        "/chat/completions",
+        { max_tokens: 100, max_completion_tokens: 200 },
+        { max_completion_tokens: 200 },
+      ],
+    ] as const)(
+      "sends exactly one effective limit from %s with %j to both providers",
+      async (endpoint, limits, expected) => {
+        const fetchMock = vi.mocked(fetch);
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+
+        const result = await postChat(createValidChatRequest(limits), endpoint);
+
+        expect(result.status).toBe(200);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fetchMock.mock.calls[0]?.[0]).toEqual(
+          expect.stringContaining("api.groq.com"),
+        );
+        expect(fetchMock.mock.calls[1]?.[0]).toEqual(
+          expect.stringContaining("generativelanguage.googleapis.com"),
+        );
+        for (const [, init] of fetchMock.mock.calls) {
+          const body: unknown = JSON.parse(String(init?.body));
+          expect(body).toMatchObject(expected);
+          expect(body).not.toHaveProperty(
+            "max_tokens" in expected ? "max_completion_tokens" : "max_tokens",
+          );
+        }
+      },
+    );
+
+    it("reserves the default output limit at the combined context boundary", async () => {
+      const exactPromptLength = (128000 - 8192) * 4;
+      const atLimit = createValidChatRequest({
+        messages: [
+          createValidMessage({ content: "a".repeat(exactPromptLength) }),
+        ],
+      });
+      const aboveLimit = createValidChatRequest({
+        messages: [
+          createValidMessage({ content: "a".repeat(exactPromptLength + 1) }),
+        ],
+      });
+
+      const accepted = await postChat(atLimit);
+      const rejected = await postChat(aboveLimit);
+
+      expect(accepted.status).toBe(200);
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({
+        error: { code: "context_length_exceeded" },
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
     it("rejects invalid max_tokens (non-integer, <= 0, > 8192)", async () => {
-      const invalidValues = [0, -1, 10.5, "100", true, {}, 8193, 100000];
+      const invalidValues = [null, 0, -1, 10.5, "100", true, {}, 8193, 100000];
       for (const max_tokens of invalidValues) {
         const req = createValidChatRequest({ max_tokens });
         const res = await postChat(req);
@@ -1062,7 +1126,7 @@ describe("Request Validation Specification (Subtask #17 / Story #15)", () => {
     });
 
     it("rejects invalid max_completion_tokens (non-integer, <= 0, > 8192)", async () => {
-      const invalidValues = [0, -1, 10.5, "100", true, {}, 8193, 100000];
+      const invalidValues = [null, 0, -1, 10.5, "100", true, {}, 8193, 100000];
       for (const max_completion_tokens of invalidValues) {
         const req = createValidChatRequest({ max_completion_tokens });
         const res = await postChat(req);
