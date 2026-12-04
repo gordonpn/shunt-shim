@@ -30,6 +30,11 @@ Upstream API keys and edge runtime configurations are managed via Cloudflare Wor
 | `PRIMARY_PROVIDER` | Variable | Primary provider selector (`ALLOWED_PRIMARY_PROVIDERS`: `groq`, `gemini`) | No | `groq` (default: `groq`) |
 | `PRIMARY_MODEL` | Variable | Primary model name (restricted to `ALLOWED_PRIMARY_MODELS`: `qwen/qwen3.8-27b`) | No | `qwen/qwen3.8-27b` |
 | `FALLBACK_MODEL` | Variable | Fallback model name (restricted to `ALLOWED_FALLBACK_MODELS`: `gemini-2.5-flash-lite`) | No | `gemini-2.5-flash-lite` |
+| `TAVILY_API_KEY` | Secret | Tavily search API key. Uploaded only when set. Not synchronized to GitHub Actions. | No | |
+| `EXA_API_KEY` | Secret | Exa search API key. Uploaded only when set. Not synchronized to GitHub Actions. | No | |
+| `BRAVE_API_KEY` | Secret | Brave Search API key. Uploaded only when set. Quarantined while the free-only policy is enabled. | No | |
+| `PARALLEL_API_KEY` | Secret | Parallel Search API key. Uploaded only when set. Quarantined while the free-only policy is enabled. | No | |
+| `FREE_ONLY_POLICY` | Variable | Fail-closed search spend policy. Any value other than `false` quarantines card-backed providers. Not a secret and not uploaded by `just provision-secrets`. | No | `true` |
 
 > [!NOTE]
 > `PRIMARY_MODEL` and `FALLBACK_MODEL` are validated against strict environment allowlists (`ALLOWED_PRIMARY_MODELS` and `ALLOWED_FALLBACK_MODELS`). For the MVP, only the verified models (`qwen/qwen3.8-27b` for primary Groq and `gemini-2.5-flash-lite` for fallback Gemini) are permitted. Configuring any other model string causes `validateEnvironment()` to reject the configuration with HTTP 500. `PRIMARY_PROVIDER` must be either `groq` or `gemini`.

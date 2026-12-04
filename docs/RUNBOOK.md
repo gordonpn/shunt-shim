@@ -104,7 +104,7 @@ Automated provisioning from `.dev.vars` / environment:
 ```bash
 just provision-secrets
 ```
-This pipes each credential from the local environment into `wrangler secret put` non-interactively without leaking values in shell history or process arguments.
+This pipes each required credential from the local environment into `wrangler secret put` non-interactively without leaking values in shell history or process arguments. Optional `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, and `PARALLEL_API_KEY` values are uploaded only when non-blank. Unset or blank search keys are skipped. Search provider keys are not synchronized to GitHub Actions. Linkup is not provisioned.
 
 ### Step 3: Deploy Worker
 Deploy the bundle to Cloudflare Workers:

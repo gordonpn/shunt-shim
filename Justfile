@@ -44,11 +44,10 @@ lint:
 generate-token:
     @node --experimental-strip-types scripts/generate-token.ts
 
-# Provision runtime secrets from environment to Cloudflare Workers
+# Provision runtime secrets from environment to Cloudflare Workers.
+# Optional search keys are uploaded only when they contain a non-blank value.
 provision-secrets: check-secrets
-    @printf "%s" "$GEMINI_API_KEY" | pnpm exec wrangler secret put GEMINI_API_KEY
-    @printf "%s" "$GROQ_API_KEY" | pnpm exec wrangler secret put GROQ_API_KEY
-    @printf "%s" "$GATEWAY_TOKENS" | pnpm exec wrangler secret put GATEWAY_TOKENS
+    @bash .github/scripts/provision-secrets.sh
 
 # Deploy edge worker to Cloudflare
 deploy:
@@ -128,7 +127,7 @@ test-deepseek-review-prompt:
     bash .github/scripts/test-deepseek-review-prompt.sh
 
 # Validate repository automation without application code or secrets
-check-workflows: lint-workflows test-secrets test-deploy-scripts test-deepseek-review-prompt test-reviewers test-sync-secrets
+check-workflows: lint-workflows test-secrets test-deploy-scripts test-deepseek-review-prompt test-reviewers test-sync-secrets test-provision-secrets
     sed -n '/"compatibility_flags"[[:space:]]*:[[:space:]]*\[/,/\]/p' wrangler.jsonc | grep -Eq '^[[:space:]]*"enable_request_signal"'
     shellcheck .github/scripts/*.sh
     git diff --check $(git hash-object -t tree /dev/null)
@@ -139,6 +138,10 @@ lint-workflows:
 
 test-sync-secrets:
     bash .github/scripts/test-sync-secrets.sh
+
+# Verify optional search secret provisioning without uploading credentials
+test-provision-secrets:
+    bash .github/scripts/test-provision-secrets.sh
 
 # Imported pnpm gates run in CI only when the project files exist
 install-ci:
