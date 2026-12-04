@@ -1,18 +1,6 @@
-/**
- * Machine-readable classification reasons for search execution failures.
- */
-export type SearchErrorReason =
-  | "rate_limit_exceeded"
-  | "quota_exceeded"
-  | "upstream_unavailable"
-  | "upstream_timeout"
-  | "network_error"
-  | "invalid_upstream_response"
-  | "bad_request"
-  | "unauthorized"
-  | "forbidden"
-  | "policy_quarantine"
-  | "client_cancelled";
+import type { SearchErrorReason } from "./types.js";
+
+export type { SearchErrorReason } from "./types.js";
 
 /**
  * Construction options for SearchExecutionError.
