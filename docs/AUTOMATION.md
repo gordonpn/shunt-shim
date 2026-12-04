@@ -36,8 +36,22 @@ Coverage runs on PRs and main pushes after both pnpm project files exist. The
 test:coverage script must write coverage/lcov.info. Codecov uses the current
 repository slug, with CODECOV_TOKEN when configured or its OIDC path otherwise.
 Codecov upload errors remain non-blocking as in SnapTally; same-repository PRs
-receive an LCOV report with an 80 percent minimum. Configure repository access
-in Codecov before expecting successful uploads.
+receive an LCOV report with an 80 percent minimum. The reporter is
+`zgosalvez/github-actions-report-lcov` v7.2.3. Its HTML artifact is built from
+a copy that adds a line record for each branch-only line: the line is hit when
+a branch was taken and missed otherwise. Line records Vitest already wrote,
+including uncovered lines, stay unchanged. The pull request comment is
+summarized from the original Vitest tracefile, and the Vitest coverage gate is
+unchanged. The report step passes `category`, `inconsistent`, and `corrupt` to
+genhtml and lcov, with each class listed twice. One listing turns that error
+into a warning, and the action copies warnings into the comment; the second
+listing suppresses the message. `category` covers Vitest's `UNK` branch
+category, which current genhtml rejects. `inconsistent` and `corrupt` cover
+branch records that have no line record: lcov refuses to read that tracefile
+and reports the refusal as corrupt. Those ignores do not change the Vitest
+gate and do not hide an uncovered line Vitest recorded. The reporter uses
+`branch_coverage` rather than the deprecated `lcov_branch_coverage` option.
+Configure repository access in Codecov before expecting successful uploads.
 
 ## CodeQL
 
