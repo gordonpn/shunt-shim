@@ -9,11 +9,19 @@ describe("search domain filters", () => {
         "https://GitHub.com/",
         "HTTP://docs.example.com/guide?ref=1#title",
         "api.example.net",
+        "https://Docs.Example.Org.:8443/guide",
+        "api.example.com.",
       ]);
 
       expect(validateDomainFilter(input, field)).toEqual({
         ok: true,
-        domains: ["github.com", "docs.example.com", "api.example.net"],
+        domains: [
+          "github.com",
+          "docs.example.com",
+          "api.example.net",
+          "docs.example.org",
+          "api.example.com",
+        ],
       });
       expect(input[0]).toBe("https://GitHub.com/");
     },
@@ -47,6 +55,12 @@ describe("search domain filters", () => {
       ["ftp://example.com/"],
       ["user@example.com"],
       ["example.com:8080"],
+      ["https://example.com:65536/"],
+      ["https://example.com:abc/"],
+      ["https://user@example.com:8443/"],
+      ["example.com.."],
+      ["example.123"],
+      ["https://example.123:443/"],
       ["-bad.example"],
       ["bad..example"],
       [`${"a".repeat(64)}.example`],

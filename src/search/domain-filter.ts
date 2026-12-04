@@ -3,6 +3,7 @@ import { type ApiError, createErrorResponse } from "../errors.js";
 const MAX_DOMAINS = 20;
 const MAX_HOSTNAME_LENGTH = 253;
 const HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const HTTP_URL_PREFIX = /^https?:\/\//i;
 
 type DomainFilterField = "include_domains" | "exclude_domains";
 type DomainFilterResult =
@@ -48,13 +49,21 @@ export function validateDomainFilter(
         `${field} entries must be valid hostnames or HTTP(S) URLs.`,
       );
     }
-    const hostname = entry
-      .replace(/^https?:\/\//i, "")
+    const authority = entry
+      .replace(HTTP_URL_PREFIX, "")
       .split(/[/?#]/, 1)
-      .join("")
+      .join("");
+    // Validate ports with the URL parser without letting it rewrite the raw hostname.
+    const hostname = (
+      HTTP_URL_PREFIX.test(entry) && URL.canParse(entry)
+        ? authority.replace(/:\d*$/, "")
+        : authority
+    )
+      .replace(/\.$/, "")
       .toLowerCase();
     if (
       hostname.length > MAX_HOSTNAME_LENGTH ||
+      /(?:^|\.)\d+$/.test(hostname) ||
       !hostname.split(".").every((label) => HOSTNAME_LABEL.test(label))
     ) {
       return invalidFilter(
