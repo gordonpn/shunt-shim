@@ -135,6 +135,64 @@ describe("JSON Tool Cycle Specification (Subtask #22 / Story #20)", () => {
       expect(fetchSpy).toHaveBeenCalledOnce();
     });
 
+    it("normalizes two same-name tool calls with distinct ids from an upstream 200", async () => {
+      const sameNameToolCalls = [
+        {
+          id: "call_a",
+          type: "function" as const,
+          function: {
+            name: "read_file",
+            arguments: '{"path":"src/a.ts"}',
+          },
+        },
+        {
+          id: "call_b",
+          type: "function" as const,
+          function: {
+            name: "read_file",
+            arguments: '{"path":"src/b.ts"}',
+          },
+        },
+      ];
+      const baseChoice = requireDefined(groqFixtures.multiToolCall.choices[0]);
+      const upstreamResponse = {
+        ...groqFixtures.multiToolCall,
+        choices: [
+          {
+            ...baseChoice,
+            message: {
+              ...baseChoice.message,
+              content: null,
+              tool_calls: sameNameToolCalls,
+            },
+          },
+        ],
+      };
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(JSON.stringify(upstreamResponse), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+      const res = await postChat({
+        model: "fast",
+        messages: [{ role: "user", content: "Read both source files" }],
+      });
+      expect(res.status).toBe(200);
+
+      const json = (await res.json()) as {
+        choices: Array<{
+          finish_reason: string;
+          message: { tool_calls?: typeof sameNameToolCalls };
+        }>;
+      };
+      const choice = requireDefined(json.choices[0]);
+      expect(choice.finish_reason).toBe("tool_calls");
+      expect(choice.message.tool_calls).toEqual(sameNameToolCalls);
+    });
+
     it("completes full tool round trip with tool results and final answer on Groq", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         new Response(JSON.stringify(groqFixtures.finalAnswer), {
