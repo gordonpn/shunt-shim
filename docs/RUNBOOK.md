@@ -346,7 +346,7 @@ The service operates within defined platform and gateway constraints:
 | Boundary | Limit / Specification | Enforcement Mechanism |
 |---|---|---|
 | Inbound Body Size | 10 MB (10,485,760 bytes) | Inspected via `Content-Length` and stream byte count in `src/validation.ts`. Returns HTTP 413 `payload_too_large`. |
-| Upstream Response Body | 10 MB (10,485,760 bytes) | Successful provider bodies are counted while they are read. Bodies above this ceiling are canceled and return HTTP 502 `bad_gateway` without failover. Outbound provider fetches use `redirect: "error"`. |
+| Upstream Response Body | 10 MB (10,485,760 bytes) | Successful provider bodies are counted while they are read. Bodies above this ceiling are canceled and return HTTP 502 `bad_gateway` without failover. The cancellation wait ends on the total deadline or client disconnect, and those cases still return HTTP 504. Outbound provider fetches use `redirect: "error"`. |
 | Workers CPU Limit | 10 ms CPU time per request (Free tier) | Non-blocking asynchronous I/O (network wait time is unmetered by Cloudflare Workers). |
 | Workers Request Quota | 100,000 requests per day (Free tier) | Cloudflare edge enforcement. Rate limits return HTTP 429 when exhausted. |
 | Upstream Attempt Timeout | 5 seconds per attempt | Covers connection setup and the wait for response headers. A timer aborts the upstream fetch through AbortSignal.any. Triggers fallback with connection_timeout. |

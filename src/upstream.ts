@@ -210,13 +210,12 @@ function createAttemptSignal(
   };
 }
 
-// Cancel error bodies instead of buffering untrusted payloads. A faulty stream
-// cleanup hook must not mask the upstream failure or outlive request bounds.
-async function cancelErrorBody(
-  response: Response,
+// A faulty stream cleanup hook must not mask the upstream failure or outlive
+// request bounds. Cancellation rejection is ignored so the caller keeps its error.
+async function raceCancellation(
+  cancellation: Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
-  if (!response.body) return;
   let onAbort = () => {};
   const aborted = new Promise<void>((resolve) => {
     onAbort = resolve;
@@ -224,12 +223,20 @@ async function cancelErrorBody(
     else signal.addEventListener("abort", onAbort, { once: true });
   });
   try {
-    await Promise.race([response.body.cancel(), aborted]);
+    await Promise.race([cancellation, aborted]);
   } catch {
-    // Cleanup is best effort; preserve the original provider error.
+    // Cleanup is best effort; preserve the caller's error.
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
+}
+
+async function cancelErrorBody(
+  response: Response,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!response.body) return;
+  await raceCancellation(response.body.cancel(), signal);
 }
 
 interface ProviderConfig {
@@ -722,12 +729,14 @@ class UpstreamResponseTooLargeError extends Error {
  *
  * @param response - Upstream response whose body is consumed.
  * @param limit - Maximum number of raw body bytes to accept.
+ * @param signal - Bounds the wait for cancellation after the body exceeds the ceiling.
  * @returns Parsed JSON value.
  * @throws When the body exceeds the ceiling, reading fails, or JSON is invalid.
  */
 export async function readUpstreamResponseJson(
   response: Response,
   limit: number,
+  signal: AbortSignal,
 ): Promise<unknown> {
   const body = response.body;
   if (body === null) {
@@ -744,7 +753,7 @@ export async function readUpstreamResponseJson(
     }
     totalBytes += value.byteLength;
     if (totalBytes > limit) {
-      await reader.cancel();
+      await raceCancellation(reader.cancel(), signal);
       throw new UpstreamResponseTooLargeError();
     }
     text += decoder.decode(value, { stream: true });
@@ -974,6 +983,7 @@ export async function forwardChatCompletion(
         rawJson = await readUpstreamResponseJson(
           primaryResponse,
           MAX_UPSTREAM_RESPONSE_BYTES,
+          cleanupSignal,
         );
       } catch (error) {
         return createUpstreamBodyFailureResult(
@@ -1197,6 +1207,7 @@ export async function forwardChatCompletion(
         rawJson = await readUpstreamResponseJson(
           fallbackResponse,
           MAX_UPSTREAM_RESPONSE_BYTES,
+          cleanupSignal,
         );
       } catch (error) {
         return createUpstreamBodyFailureResult(
