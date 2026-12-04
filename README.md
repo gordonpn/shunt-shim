@@ -21,7 +21,7 @@ Client -> Gateway (fast alias) -> Groq (Primary: qwen/qwen3.8-27b)
 - Deterministic HTTP 400 `unsupported_parameter` rejection when `stream: true` or `stream_options` are supplied (streaming is deferred to post-MVP).
 - At most one bounded fallback attempt on upstream HTTP 413 (provider payload/TPM limit exceeded), HTTP 429, HTTP 503, HTTP 530 (Cloudflare Origin/DNS error), connection timeout (5s), or network error before committing the response.
 - Random gateway secrets in `GATEWAY_TOKENS`, accepted via Bearer auth or `x-api-key`. Optional client labels support [usage and quota diagnostics](docs/RUNBOOK.md).
-- Strict request bounds: 10 MB body limit, 128,000 context ceiling, 8,192 max completion tokens, 5s connect timeout, 60s total deadline, and client disconnect cancellation.
+- Strict request bounds: 10 MB body limit, 128,000 context ceiling, 8,192 completion-token maximum and default, 5s connect timeout, 60s total deadline, and client disconnect cancellation.
 - Safe structured JSON diagnostics with request IDs, status, latency, provider, model, attempts, and fallback reasons; zero logging of prompts, completions, tool payloads, or credentials.
 
 If all eligible providers are exhausted, the gateway returns an explicit error. It does not create additional quota or guarantee uninterrupted access.

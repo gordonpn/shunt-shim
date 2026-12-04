@@ -166,9 +166,14 @@ const KNOWN_REQUEST_FIELDS = new Set([
   "stream_options",
 ]);
 
+export const MAX_COMPLETION_TOKENS = 8192;
+
 function isValidTokenLimit(val: unknown): val is number {
   return (
-    typeof val === "number" && Number.isInteger(val) && val > 0 && val <= 8192
+    typeof val === "number" &&
+    Number.isInteger(val) &&
+    val > 0 &&
+    val <= MAX_COMPLETION_TOKENS
   );
 }
 
@@ -697,39 +702,39 @@ export function validateChatCompletionRequest(
     }
   }
 
-  if (record.max_tokens !== undefined) {
-    if (!isValidTokenLimit(record.max_tokens)) {
-      return {
-        ok: false,
-        status: 400,
-        error: createErrorResponse(
-          "max_tokens must be a positive integer not exceeding 8192.",
-          "invalid_request_error",
-          "invalid_request_error",
-          "max_tokens",
-        ),
-      };
-    }
+  const maxTokens = record.max_tokens;
+  if (maxTokens !== undefined && !isValidTokenLimit(maxTokens)) {
+    return {
+      ok: false,
+      status: 400,
+      error: createErrorResponse(
+        `max_tokens must be a positive integer not exceeding ${MAX_COMPLETION_TOKENS}.`,
+        "invalid_request_error",
+        "invalid_request_error",
+        "max_tokens",
+      ),
+    };
   }
 
-  if (record.max_completion_tokens !== undefined) {
-    if (!isValidTokenLimit(record.max_completion_tokens)) {
-      return {
-        ok: false,
-        status: 400,
-        error: createErrorResponse(
-          "max_completion_tokens must be a positive integer not exceeding 8192.",
-          "invalid_request_error",
-          "invalid_request_error",
-          "max_completion_tokens",
-        ),
-      };
-    }
+  const maxCompletionTokens = record.max_completion_tokens;
+  if (
+    maxCompletionTokens !== undefined &&
+    !isValidTokenLimit(maxCompletionTokens)
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: createErrorResponse(
+        `max_completion_tokens must be a positive integer not exceeding ${MAX_COMPLETION_TOKENS}.`,
+        "invalid_request_error",
+        "invalid_request_error",
+        "max_completion_tokens",
+      ),
+    };
   }
 
   const winningMaxTokens =
-    (record.max_completion_tokens as number | undefined) ??
-    (record.max_tokens as number | undefined);
+    maxCompletionTokens ?? maxTokens ?? MAX_COMPLETION_TOKENS;
 
   let totalChars = 0;
   for (const msg of validatedMessages) {
@@ -755,7 +760,7 @@ export function validateChatCompletionRequest(
     }
   }
   const estimatedPromptTokens = Math.ceil(totalChars / 4);
-  if (estimatedPromptTokens + (winningMaxTokens ?? 0) > 128000) {
+  if (estimatedPromptTokens + winningMaxTokens > 128000) {
     return {
       ok: false,
       status: 400,
@@ -828,18 +833,8 @@ export function validateChatCompletionRequest(
     }
   }
 
-  const rawMaxCompletionTokens = record.max_completion_tokens as
-    | number
-    | undefined;
-  const rawMaxTokens = record.max_tokens as number | undefined;
-
-  let resolvedMaxCompletionTokens: number | undefined;
-  let resolvedMaxTokens: number | undefined;
-  if (rawMaxCompletionTokens !== undefined) {
-    resolvedMaxCompletionTokens = rawMaxCompletionTokens;
-  } else if (rawMaxTokens !== undefined) {
-    resolvedMaxTokens = rawMaxTokens;
-  }
+  const useLegacyMaxTokens =
+    maxCompletionTokens === undefined && maxTokens !== undefined;
 
   return {
     ok: true,
@@ -849,8 +844,8 @@ export function validateChatCompletionRequest(
       tools: validatedTools,
       tool_choice: validatedToolChoice,
       temperature: record.temperature as number | undefined,
-      max_tokens: resolvedMaxTokens,
-      max_completion_tokens: resolvedMaxCompletionTokens,
+      max_tokens: useLegacyMaxTokens ? winningMaxTokens : undefined,
+      max_completion_tokens: useLegacyMaxTokens ? undefined : winningMaxTokens,
       stream: false,
       extensions,
     },

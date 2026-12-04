@@ -681,6 +681,32 @@ describe("Bounded Fallback Specification (Subtask #30 / Story #28)", () => {
       }
     });
 
+    it("applies the default completion ceiling to both direct forwarding attempts", async () => {
+      captureFetch((url) =>
+        isGroqRequest(url)
+          ? new Response("Groq 429", { status: 429 })
+          : Response.json(geminiFixtures.textCompletion),
+      );
+
+      const result = await forwardChatCompletion(
+        {
+          model: "fast",
+          messages: [{ role: "user", content: "hello" }],
+          stream: false,
+          extensions: {},
+        },
+        mockEnv,
+      );
+
+      expect(result.ok).toBe(true);
+      expect(calls.map(({ body }) => body?.max_completion_tokens)).toEqual([
+        8192, 8192,
+      ]);
+      expect(calls.every(({ body }) => body?.max_tokens === undefined)).toBe(
+        true,
+      );
+    });
+
     it("returns HTTP 502 when primary fails with 429 but GEMINI_API_KEY is not configured", async () => {
       captureFetch(async (url) => {
         if (isGroqRequest(url)) {
