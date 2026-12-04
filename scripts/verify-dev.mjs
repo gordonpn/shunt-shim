@@ -191,9 +191,10 @@ async function startMockUpstreams(tlsOptions) {
   return { server, port, stats };
 }
 
-async function waitForHealth(baseUrl, child, logs) {
+async function waitForHealth(baseUrl, child, logs, signal) {
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    signal.throwIfAborted();
     if (child.exitCode !== null) {
       throw new Error(
         `wrangler dev exited early with code ${child.exitCode}\n${logs.join("")}`,
@@ -201,7 +202,7 @@ async function waitForHealth(baseUrl, child, logs) {
     }
     try {
       const res = await fetch(`${baseUrl}/health`, {
-        signal: AbortSignal.timeout(1_500),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(1_500)]),
       });
       if (res.ok) {
         const body = await res.json();
@@ -209,6 +210,7 @@ async function waitForHealth(baseUrl, child, logs) {
         return;
       }
     } catch {
+      signal.throwIfAborted();
       // Worker still starting up.
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -218,7 +220,7 @@ async function waitForHealth(baseUrl, child, logs) {
   );
 }
 
-async function postCompletion(baseUrl, scenario) {
+async function postCompletion(baseUrl, scenario, signal) {
   const res = await fetch(`${baseUrl}/v1/chat/completions`, {
     method: "POST",
     headers: {
@@ -230,14 +232,18 @@ async function postCompletion(baseUrl, scenario) {
       messages: [{ role: "user", content: scenario }],
       max_tokens: 8,
     }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
   });
   const body = await res.json();
   return { status: res.status, body };
 }
 
 async function stopProcessGroup(child) {
-  if (child.exitCode !== null || child.pid === undefined) {
+  if (
+    child.exitCode !== null ||
+    child.signalCode !== null ||
+    child.pid === undefined
+  ) {
     return;
   }
   const exited = new Promise((resolve) => {
@@ -262,66 +268,74 @@ async function stopProcessGroup(child) {
   clearTimeout(forceTimer);
 }
 
-async function main() {
+async function main(signal) {
   const tmpDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "shunt-shim-verify-dev-"),
   );
-  const tls = generateSelfSignedCert(tmpDir);
-  const {
-    server: mockServer,
-    port: mockPort,
-    stats,
-  } = await startMockUpstreams({
-    key: tls.key,
-    cert: tls.cert,
-  });
-  const workerPort = await findFreePort();
-  const envFile = path.join(tmpDir, "verify-dev.vars");
+  let mockServer;
+  let workerProc;
+  let failed = false;
   const logs = [];
 
-  fs.writeFileSync(
-    envFile,
-    [
-      `GATEWAY_TOKENS=verify-dev:${GATEWAY_TOKEN}`,
-      `GROQ_API_KEY=${GROQ_KEY}`,
-      `GEMINI_API_KEY=${GEMINI_KEY}`,
-      `GROQ_BASE_URL=https://127.0.0.1:${mockPort}/groq`,
-      `GEMINI_BASE_URL=https://127.0.0.1:${mockPort}/gemini`,
-    ].join("\n"),
-    { mode: 0o600 },
-  );
-
-  const wranglerBin = path.resolve("node_modules/.bin/wrangler");
-  const workerProc = spawn(
-    wranglerBin,
-    [
-      "dev",
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(workerPort),
-      "--env-file",
-      envFile,
-    ],
-    {
-      detached: true,
-      env: {
-        ...process.env,
-        NODE_EXTRA_CA_CERTS: tls.certPath,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  workerProc.stdout.on("data", (chunk) => logs.push(chunk.toString()));
-  workerProc.stderr.on("data", (chunk) => logs.push(chunk.toString()));
-
-  const baseUrl = `http://127.0.0.1:${workerPort}`;
-  let failed = false;
-
   try {
-    await waitForHealth(baseUrl, workerProc, logs);
+    const tls = generateSelfSignedCert(tmpDir);
+    const {
+      server,
+      port: mockPort,
+      stats,
+    } = await startMockUpstreams({
+      key: tls.key,
+      cert: tls.cert,
+    });
+    mockServer = server;
+    const workerPort = await findFreePort();
+    const envFile = path.join(tmpDir, "verify-dev.vars");
 
-    const primaryRes = await postCompletion(baseUrl, "scenario:primary-ok");
+    fs.writeFileSync(
+      envFile,
+      [
+        `GATEWAY_TOKENS=verify-dev:${GATEWAY_TOKEN}`,
+        `GROQ_API_KEY=${GROQ_KEY}`,
+        `GEMINI_API_KEY=${GEMINI_KEY}`,
+        `GROQ_BASE_URL=https://127.0.0.1:${mockPort}/groq`,
+        `GEMINI_BASE_URL=https://127.0.0.1:${mockPort}/gemini`,
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+
+    const wranglerBin = path.resolve("node_modules/.bin/wrangler");
+    signal.throwIfAborted();
+    workerProc = spawn(
+      wranglerBin,
+      [
+        "dev",
+        "--ip",
+        "127.0.0.1",
+        "--port",
+        String(workerPort),
+        "--env-file",
+        envFile,
+      ],
+      {
+        detached: true,
+        env: {
+          ...process.env,
+          NODE_EXTRA_CA_CERTS: tls.certPath,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    workerProc.stdout.on("data", (chunk) => logs.push(chunk.toString()));
+    workerProc.stderr.on("data", (chunk) => logs.push(chunk.toString()));
+
+    const baseUrl = `http://127.0.0.1:${workerPort}`;
+    await waitForHealth(baseUrl, workerProc, logs, signal);
+
+    const primaryRes = await postCompletion(
+      baseUrl,
+      "scenario:primary-ok",
+      signal,
+    );
     assert.equal(
       primaryRes.status,
       200,
@@ -331,7 +345,11 @@ async function main() {
     assert.equal(stats.groqCalls, 1);
     assert.equal(stats.geminiCalls, 0);
 
-    const fallbackRes = await postCompletion(baseUrl, "scenario:fallback-429");
+    const fallbackRes = await postCompletion(
+      baseUrl,
+      "scenario:fallback-429",
+      signal,
+    );
     assert.equal(
       fallbackRes.status,
       200,
@@ -347,6 +365,7 @@ async function main() {
     const redirectFallbackRes = await postCompletion(
       baseUrl,
       "scenario:primary-redirect",
+      signal,
     );
     assert.equal(redirectFallbackRes.status, 200);
     assert.equal(
@@ -358,6 +377,7 @@ async function main() {
     const bothRedirectRes = await postCompletion(
       baseUrl,
       "scenario:both-redirect",
+      signal,
     );
     assert.equal(
       bothRedirectRes.status,
@@ -371,11 +391,16 @@ async function main() {
       `verify-dev: workerd /health and 4 upstream integration scenarios passed (port ${workerPort}).\n`,
     );
   } catch (err) {
-    failed = true;
+    failed = !signal.aborted;
     throw err;
   } finally {
-    await stopProcessGroup(workerProc);
-    await new Promise((resolve) => mockServer.close(() => resolve()));
+    if (workerProc) {
+      await stopProcessGroup(workerProc);
+    }
+    if (mockServer) {
+      mockServer.closeAllConnections();
+      await new Promise((resolve) => mockServer.close(() => resolve()));
+    }
     fs.rmSync(tmpDir, { recursive: true, force: true });
     if (failed && logs.length > 0) {
       process.stderr.write(logs.join(""));
@@ -383,4 +408,23 @@ async function main() {
   }
 }
 
-await main();
+const controller = new AbortController();
+const interrupt = (signal) => {
+  if (!controller.signal.aborted) {
+    process.exitCode = signal === "SIGINT" ? 130 : 143;
+    controller.abort(new Error(`verify-dev interrupted by ${signal}`));
+  }
+};
+
+process.on("SIGINT", interrupt);
+process.on("SIGTERM", interrupt);
+try {
+  await main(controller.signal);
+} catch (error) {
+  if (!controller.signal.aborted) {
+    throw error;
+  }
+} finally {
+  process.off("SIGINT", interrupt);
+  process.off("SIGTERM", interrupt);
+}
