@@ -1,17 +1,7 @@
+import type { SearchResultItem } from "./types.js";
 import { deduplicateResults, normalizeUrl } from "./url.js";
 
-/**
- * Canonical search result item produced by the normalizer regardless of which
- * upstream search provider served the query.
- */
-export interface SearchResultItem {
-  readonly title: string;
-  readonly url: string;
-  readonly snippet: string;
-  readonly published_date: string | null;
-  readonly score: number | null;
-  readonly provider: string;
-}
+export type { SearchResultItem } from "./types.js";
 
 /**
  * Default maximum character bound for standalone snippet sanitization.

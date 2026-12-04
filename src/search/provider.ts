@@ -1,34 +1,21 @@
-export type SearchDepth = "basic" | "advanced";
+import type {
+  SearchProviderMetadata,
+  SearchRequest,
+  SearchResultItem,
+} from "./types.js";
 
-export interface SearchRequest {
-  readonly query: string;
-  readonly max_results: number;
-  readonly search_depth: SearchDepth;
-  readonly include_domains?: readonly string[];
-  readonly exclude_domains?: readonly string[];
-  readonly provider: string;
-}
-
-export interface SearchResultItem {
-  readonly title: string;
-  readonly url: string;
-  readonly snippet: string;
-  readonly published_date: string | null;
-  readonly score: number | null;
-  readonly provider: string;
-}
+export type {
+  SearchDepth,
+  SearchProviderCapabilities,
+  SearchRequest,
+  SearchResultItem,
+} from "./types.js";
 
 export interface RawSearchExecutionResult {
   readonly provider: string;
   readonly results: readonly SearchResultItem[];
   readonly creditsUsed: number;
   readonly upstreamStatus?: number;
-}
-
-export interface SearchProviderCapabilities {
-  readonly supportsDomainFilter: boolean;
-  readonly supportsSearchDepth: boolean;
-  readonly supportsFreshness: boolean;
 }
 
 export interface SearchProviderEnv {
@@ -41,12 +28,7 @@ export interface SearchProviderEnv {
   readonly [key: string]: string | undefined;
 }
 
-export interface SearchProvider {
-  readonly id: string;
-  readonly name: string;
-  readonly requiresCreditCard: boolean;
-  readonly capabilities: SearchProviderCapabilities;
-  estimateCost(req: SearchRequest): number;
+export interface SearchProvider extends SearchProviderMetadata {
   search(
     req: SearchRequest,
     env: SearchProviderEnv,
