@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forwardChatCompletion } from "../src/upstream.js";
+import {
+  forwardChatCompletion,
+  readUpstreamResponseJson,
+} from "../src/upstream.js";
 import type { ValidatedChatCompletionRequest } from "../src/validation.js";
 import { groqFixtures } from "./fixtures/factories.js";
 
@@ -170,6 +173,300 @@ describe("Failed upstream response cleanup", () => {
         ok: false,
         status: 504,
         diagnostic: { upstreamStatus: 503 },
+      });
+      expect(fetch).toHaveBeenCalledTimes(stage === "primary" ? 1 : 2);
+    },
+  );
+});
+
+const MAX_UPSTREAM_RESPONSE_BYTES = 10 * 1024 * 1024;
+const oversizedBody = new Uint8Array(MAX_UPSTREAM_RESPONSE_BYTES + 1);
+
+function oversizedSuccess(
+  headers?: Record<string, string>,
+  cancelBody?: () => void | Promise<void>,
+): {
+  response: Response;
+  cancel: ReturnType<typeof vi.fn>;
+} {
+  const cancel = vi.fn(cancelBody);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(oversizedBody);
+      controller.enqueue(new Uint8Array([0x7b]));
+    },
+    cancel,
+  });
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+      },
+    }),
+    cancel,
+  };
+}
+
+describe("Upstream response bounds and redirect refusal", () => {
+  const openSignal = new AbortController().signal;
+
+  it("parses JSON whose raw body is exactly the supplied ceiling", async () => {
+    const payload = JSON.stringify(groqFixtures.textCompletion);
+    const bytes = new TextEncoder().encode(payload);
+    const parsed = await readUpstreamResponseJson(
+      new Response(bytes),
+      bytes.byteLength,
+      openSignal,
+    );
+    expect(parsed).toMatchObject({ id: groqFixtures.textCompletion.id });
+  });
+
+  it("rejects a null upstream body as invalid JSON", async () => {
+    await expect(
+      readUpstreamResponseJson(new Response(null), 1, openSignal),
+    ).rejects.toThrow(SyntaxError);
+  });
+
+  it("cancels the remainder once a chunked body exceeds the supplied ceiling", async () => {
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+        controller.enqueue(new TextEncoder().encode("}"));
+      },
+      cancel,
+    });
+    await expect(
+      readUpstreamResponseJson(new Response(stream), 1, openSignal),
+    ).rejects.toThrow("Upstream provider response exceeded the maximum size");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("stops waiting when oversized-body cancellation never settles", async () => {
+    const controller = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(new Uint8Array([1, 2]));
+      },
+      cancel: () => new Promise<void>(() => {}),
+    });
+    const operation = readUpstreamResponseJson(
+      new Response(stream),
+      1,
+      controller.signal,
+    );
+    controller.abort();
+    const outcome = await Promise.race([
+      operation.then(
+        () => "resolved",
+        (error: unknown) => error,
+      ),
+      new Promise<string>((resolve) => {
+        setTimeout(() => resolve("still-pending"), 100);
+      }),
+    ]);
+    expect(outcome).toBeInstanceOf(Error);
+    if (!(outcome instanceof Error)) {
+      throw new Error("expected oversized-body failure");
+    }
+    expect(outcome.message).toBe(
+      "Upstream provider response exceeded the maximum size",
+    );
+  });
+
+  it("keeps the oversized-body error when cancellation rejects", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(new Uint8Array([1, 2]));
+      },
+      cancel: () => Promise.reject(new Error("cleanup failed")),
+    });
+    await expect(
+      readUpstreamResponseJson(new Response(stream), 1, openSignal),
+    ).rejects.toThrow("Upstream provider response exceeded the maximum size");
+  });
+
+  it("returns HTTP 502 for an oversized primary body without failover", async () => {
+    const primary = oversizedSuccess({
+      "x-ratelimit-remaining-requests": "9",
+    });
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(primary.response);
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: false,
+      status: 502,
+      error: {
+        error: {
+          message: "Upstream provider response exceeded the maximum size",
+          type: "invalid_request_error",
+          code: "bad_gateway",
+        },
+      },
+      diagnostic: {
+        provider: "groq",
+        model: "qwen/qwen3.8-27b",
+        attempts: 1,
+        upstreamStatus: 200,
+        rateLimitRemainingRequests: 9,
+      },
+    });
+    expect(result.diagnostic).not.toHaveProperty("fallbackReason");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(primary.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("returns HTTP 502 when fallback succeeds with an oversized body", async () => {
+    const fallback = oversizedSuccess({
+      "x-ratelimit-remaining-tokens": "15",
+    });
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("limited", { status: 429 }))
+      .mockResolvedValueOnce(fallback.response);
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: false,
+      status: 502,
+      error: {
+        error: {
+          message: "Upstream provider response exceeded the maximum size",
+          type: "invalid_request_error",
+          code: "bad_gateway",
+        },
+      },
+      diagnostic: {
+        provider: "gemini",
+        model: "gemini-2.5-flash-lite",
+        attempts: 2,
+        upstreamStatus: 200,
+        fallbackReason: "rate_limit_exceeded",
+        rateLimitRemainingTokens: 15,
+      },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fallback.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("refuses redirects on both provider fetches", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(groqFixtures.textCompletion), {
+          status: 200,
+        }),
+      );
+    const result = await forwardChatCompletion(request, env);
+    expect(result.ok).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({ redirect: "error" });
+    }
+  });
+
+  it("failsover a primary redirect rejection without returning provider credentials", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(
+        new TypeError(`Request cannot follow redirect for ${env.GROQ_API_KEY}`),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(groqFixtures.textCompletion), {
+          status: 200,
+        }),
+      );
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: true,
+      diagnostic: {
+        provider: "gemini",
+        model: "gemini-2.5-flash-lite",
+        attempts: 2,
+        fallbackReason: "network_error",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain(env.GROQ_API_KEY);
+    expect(JSON.stringify(result)).not.toContain(env.GEMINI_API_KEY);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toMatchObject({ redirect: "error" });
+    }
+  });
+
+  it("returns HTTP 502 when oversized-body cancellation rejects", async () => {
+    const primary = oversizedSuccess(undefined, () =>
+      Promise.reject(new Error("cleanup failed")),
+    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(primary.response);
+    const result = await forwardChatCompletion(request, env);
+    expect(result).toMatchObject({
+      ok: false,
+      status: 502,
+      error: {
+        error: {
+          message: "Upstream provider response exceeded the maximum size",
+          type: "invalid_request_error",
+          code: "bad_gateway",
+        },
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("cleanup failed");
+  });
+
+  it.each(["primary", "fallback"])(
+    "bounds hung oversized %s cancellation by the total deadline",
+    async (stage) => {
+      vi.useFakeTimers();
+      const body = oversizedSuccess(
+        undefined,
+        () => new Promise<void>(() => {}),
+      );
+      const fetch = vi.spyOn(globalThis, "fetch");
+      if (stage === "fallback") {
+        fetch.mockResolvedValueOnce(failure(429, () => {}));
+      }
+      fetch.mockResolvedValueOnce(body.response);
+      const operation = forwardChatCompletion(request, env, {
+        totalDeadlineMs: 20,
+      });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await operation).toMatchObject({
+        ok: false,
+        status: 504,
+        diagnostic: { upstreamStatus: 200 },
+      });
+      expect(body.cancel).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledTimes(stage === "primary" ? 1 : 2);
+    },
+  );
+
+  it.each(["primary", "fallback"])(
+    "stops waiting on hung oversized %s cancellation after client disconnect",
+    async (stage) => {
+      const started = barrier();
+      const controller = new AbortController();
+      const body = oversizedSuccess(undefined, () => {
+        started.resolve();
+        return new Promise<void>(() => {});
+      });
+      const fetch = vi.spyOn(globalThis, "fetch");
+      if (stage === "fallback") {
+        fetch.mockResolvedValueOnce(failure(429, () => {}));
+      }
+      fetch.mockResolvedValueOnce(body.response);
+      const operation = forwardChatCompletion(request, env, {
+        signal: controller.signal,
+      });
+      await started.promise;
+      controller.abort();
+      expect(await operation).toMatchObject({
+        ok: false,
+        status: 504,
+        diagnostic: { upstreamStatus: 200 },
       });
       expect(fetch).toHaveBeenCalledTimes(stage === "primary" ? 1 : 2);
     },

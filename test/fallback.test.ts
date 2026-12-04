@@ -780,4 +780,129 @@ describe("Bounded Fallback Specification (Subtask #30 / Story #28)", () => {
       expect(call1.body?.model).toBe("gemini-2.5-flash-lite");
     });
   });
+
+  describe("Upstream usage allowlist", () => {
+    it("omits array usage from the client JSON", async () => {
+      captureFetch(async () => {
+        return Response.json({
+          ...groqFixtures.textCompletion,
+          usage: [12, 4, 16],
+        });
+      });
+
+      const res = await postChat();
+      const body = (await res.json()) as { usage?: unknown };
+
+      expect(res.status).toBe(200);
+      expect(body).not.toHaveProperty("usage");
+    });
+
+    it("strips extra usage fields and keeps finite token counts", async () => {
+      captureFetch(async () => {
+        return Response.json({
+          ...groqFixtures.textCompletion,
+          usage: {
+            prompt_tokens: 11,
+            completion_tokens: 6,
+            total_tokens: 17,
+            service_tier: "flex",
+            x_groq: { id: "hidden" },
+          },
+        });
+      });
+
+      const res = await postChat();
+      const body = (await res.json()) as { usage?: unknown };
+
+      expect(res.status).toBe(200);
+      expect(body.usage).toEqual({
+        prompt_tokens: 11,
+        completion_tokens: 6,
+        total_tokens: 17,
+      });
+    });
+
+    it("omits invalid numeric usage fields", async () => {
+      captureFetch(async () => {
+        return Response.json({
+          ...groqFixtures.textCompletion,
+          usage: {
+            prompt_tokens: -1,
+            completion_tokens: null,
+            total_tokens: "17",
+          },
+        });
+      });
+
+      const res = await postChat();
+      const body = (await res.json()) as { usage?: unknown };
+
+      expect(res.status).toBe(200);
+      expect(body.usage).toEqual({});
+    });
+
+    it("keeps only allowlisted numeric keys on one usage details object", async () => {
+      captureFetch(async () => {
+        return Response.json({
+          ...groqFixtures.textCompletion,
+          usage: {
+            prompt_tokens: 9,
+            completion_tokens: 4,
+            total_tokens: 13,
+            prompt_tokens_details: {
+              cached_tokens: 2,
+              audio_tokens: 0,
+              reasoning_tokens: 5,
+              accepted_prediction_tokens: 1,
+              rejected_prediction_tokens: 3,
+              extra_detail: 8,
+              cached_tokens_string: "2",
+            },
+            completion_tokens_details: {
+              cached_tokens: -4,
+              audio_tokens: null,
+              reasoning_tokens: "1",
+              note: "drop",
+            },
+          },
+        });
+      });
+
+      const res = await postChat();
+      const body = (await res.json()) as { usage?: unknown };
+
+      expect(res.status).toBe(200);
+      expect(body.usage).toEqual({
+        prompt_tokens: 9,
+        completion_tokens: 4,
+        total_tokens: 13,
+        prompt_tokens_details: {
+          cached_tokens: 2,
+          audio_tokens: 0,
+          reasoning_tokens: 5,
+          accepted_prediction_tokens: 1,
+          rejected_prediction_tokens: 3,
+        },
+      });
+    });
+
+    it("omits usage detail values that are not plain objects", async () => {
+      captureFetch(async () => {
+        return Response.json({
+          ...groqFixtures.textCompletion,
+          usage: {
+            prompt_tokens: 3,
+            prompt_tokens_details: ["cached"],
+            completion_tokens_details: null,
+          },
+        });
+      });
+
+      const res = await postChat();
+      const body = (await res.json()) as { usage?: unknown };
+
+      expect(res.status).toBe(200);
+      expect(body.usage).toEqual({ prompt_tokens: 3 });
+    });
+  });
 });
