@@ -34,10 +34,12 @@ export interface SearchResultItem {
 }
 
 /**
- * Validated search query request parameters.
+ * Validated request parameters for the standalone router's camelCase API.
  */
 export interface SearchRequest {
   query: string;
+  /** Canonical gateway requests must be adapted before routing. */
+  max_results?: never;
   maxResults?: number | undefined;
   searchDepth?: "basic" | "advanced" | undefined;
   includeDomains?: string[] | undefined;
@@ -102,7 +104,7 @@ export interface SearchRouterOptions {
 }
 
 /**
- * Normalized search response payload returned on successful routing.
+ * Standalone router response with camelCase result items.
  */
 export interface NormalizedSearchResponse {
   id: string;
@@ -130,7 +132,7 @@ export interface SearchDiagnosticMetadata {
 export type SearchRouteErrorStatus = 400 | 401 | 403 | 429 | 502 | 503 | 504;
 
 /**
- * Discriminated union result of routing a search request.
+ * Standalone router outcome with HTTP-shaped failures and routing diagnostics.
  */
 export type SearchRouteResult =
   | {

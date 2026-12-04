@@ -1,7 +1,7 @@
 /** Retrieval depth requested from a search provider. */
 export type SearchDepth = "basic" | "advanced";
 
-/** Validated search request with defaults applied. */
+/** Validated gateway search request with defaults applied and snake_case options. */
 export interface SearchRequest {
   /** Non-empty query text. */
   readonly query: string;
@@ -33,7 +33,7 @@ export interface SearchResultItem {
   readonly provider: string;
 }
 
-/** Successful search response envelope. */
+/** Public search response with normalized results and per-item provider attribution. */
 export interface SearchResponse {
   /** Unique identifier for the response. */
   readonly id: string;
@@ -74,14 +74,18 @@ export interface SearchProviderMetadata {
   readonly estimateCost: (req: SearchRequest) => number;
 }
 
-/** Machine-readable classification for a search execution failure. */
-export type SearchErrorReason =
+/** Failure reasons eligible for retry when the active routing policy allows it. */
+type RetryEligibleSearchErrorReason =
   | "rate_limit_exceeded"
   | "quota_exceeded"
   | "upstream_unavailable"
   | "upstream_timeout"
   | "network_error"
-  | "invalid_upstream_response"
+  | "invalid_upstream_response";
+
+/** Machine-readable classification for a search execution failure. */
+export type SearchErrorReason =
+  | RetryEligibleSearchErrorReason
   | "bad_request"
   | "unauthorized"
   | "forbidden"
@@ -90,8 +94,6 @@ export type SearchErrorReason =
 
 /** Metadata shared by retryable and terminal search failures. */
 interface SearchErrorDetails {
-  /** Machine-readable failure classification. */
-  readonly reason: SearchErrorReason;
   /** Description of the failure. */
   readonly message: string;
   /** Provider associated with the failure, if any. */
@@ -100,16 +102,20 @@ interface SearchErrorDetails {
   readonly status?: number;
 }
 
-/** Classified search failure with an explicit retry decision. */
+/** Classified execution failure with an explicit retry decision, separate from HTTP error payloads. */
 export type SearchError = SearchErrorDetails &
   (
     | {
+        /** Failure reason eligible for retry. */
+        readonly reason: RetryEligibleSearchErrorReason;
         /** Whether the failure allows retry under the active policy. */
         readonly retryable: true;
         /** Retry-After field value, if reported. */
         readonly retryAfter?: string;
       }
     | {
+        /** Failure reason, including eligible reasons denied a retry by current request policy. */
+        readonly reason: SearchErrorReason;
         /** Whether the failure allows retry under the active policy. */
         readonly retryable: false;
       }
