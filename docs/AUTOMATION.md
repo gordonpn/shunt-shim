@@ -116,9 +116,10 @@ documented repository architecture and structuring findings into its review
 schema.
 
 Review prose uses indented YAML literal block scalars so quoted source and
-punctuation stay inside the field. The workflow passes these instructions from
-the checkout to both reviewer routes, allowing a PR to exercise prompt changes
-before merge. `just test-pr-agent-output` requires Docker and runs sanitized
+punctuation stay inside the field. Automatic PR reviews and comment-triggered
+reviews both use PR-Agent settings from the default branch. Prompt changes
+take effect after merge, so a PR cannot change its own prompt through
+`.pr_agent.toml`. `just test-pr-agent-output` requires Docker and runs sanitized
 fixtures in the same pinned image without network access or credentials. It
 checks that quoted code survives parsing and that malformed or empty mappings
 fail. Prompt instructions reduce format errors without guaranteeing model
