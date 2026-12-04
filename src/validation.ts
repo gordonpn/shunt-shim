@@ -166,7 +166,7 @@ const KNOWN_REQUEST_FIELDS = new Set([
   "stream_options",
 ]);
 
-const MAX_COMPLETION_TOKENS = 8192;
+export const MAX_COMPLETION_TOKENS = 8192;
 
 function isValidTokenLimit(val: unknown): val is number {
   return (

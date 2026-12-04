@@ -1,10 +1,11 @@
 import { type ApiError, createErrorResponse } from "./errors.js";
 import type { GatewayEnv } from "./index.js";
-import type {
-  ValidatedChatCompletionRequest,
-  ValidatedTool,
-  ValidatedToolCall,
-  ValidatedToolChoice,
+import {
+  MAX_COMPLETION_TOKENS,
+  type ValidatedChatCompletionRequest,
+  type ValidatedTool,
+  type ValidatedToolCall,
+  type ValidatedToolChoice,
 } from "./validation.js";
 
 /**
@@ -420,6 +421,8 @@ function buildUpstreamRequestBody(
     body.max_completion_tokens = req.max_completion_tokens;
   } else if (req.max_tokens !== undefined) {
     body.max_tokens = req.max_tokens;
+  } else {
+    body.max_completion_tokens = MAX_COMPLETION_TOKENS;
   }
 
   if (req.temperature !== undefined) {
