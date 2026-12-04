@@ -115,6 +115,17 @@ architecture review, challenging unneeded complexity or abstractions against
 documented repository architecture and structuring findings into its review
 schema.
 
+Review prose uses indented YAML literal block scalars so quoted source and
+punctuation stay inside the field. The workflow passes these instructions from
+the checkout to both reviewer routes, allowing a PR to exercise prompt changes
+before merge. `just test-pr-agent-output` requires Docker and runs sanitized
+fixtures in the same pinned image without network access or credentials. It
+checks that quoted code survives parsing and that malformed or empty mappings
+fail. Prompt instructions reduce format errors without guaranteeing model
+conformance. The reviewer still rejects invalid output. Switching the model or
+requiring a provider-specific response schema would change the gateway or
+provider contract and is unnecessary for this mitigation.
+
 ## Continuous deployment and preview environments
 
 Continuous deployment runs via `.github/workflows/deploy.yml`. It requires `package.json`, `pnpm-lock.yaml`, and `wrangler.jsonc` before initiating deployment jobs.

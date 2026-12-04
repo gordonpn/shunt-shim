@@ -168,3 +168,7 @@ review-code:
 # Verify reviewer eligibility and credential failures
 test-reviewers:
     bash .github/scripts/test-review-credentials.sh
+
+# Exercise sanitized output fixtures against the pinned reviewer image
+test-pr-agent-output:
+    bash .github/scripts/test-pr-agent-output.sh
