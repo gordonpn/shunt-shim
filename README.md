@@ -2,7 +2,7 @@
 
 Status: Cloudflare Worker service implemented with reproducible quality gates. See [MVP scope and acceptance criteria](docs/MVP.md) and [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the active runtime architecture, verification gates, and platform trade-offs.
 
-`shunt-shim` is an OpenAI-compatible routing gateway for free-tier large language model (LLM) providers. The MVP exposes a `/v1/chat/completions` endpoint backed by Groq with Google AI Studio as fallback. Cloudflare Workers (TypeScript / Hono) is the target deployment runtime (see [ADR 0001](docs/adr/0001-runtime-target-and-shared-request-bounds.md) and [ARCHITECTURE.md](docs/ARCHITECTURE.md)). Model fallback and provider adaptation strategies are documented in [ADR 0002](docs/adr/0002-model-fallback-and-provider-adaptation-strategy.md).
+`shunt-shim` is an OpenAI-compatible routing gateway for free-tier large language model (LLM) providers. The MVP exposes a `/v1/chat/completions` endpoint backed by Groq with Google AI Studio as fallback. Cloudflare Workers (TypeScript / Hono) is the target deployment runtime (see [ADR 0001](docs/adr/0001-runtime-target-and-shared-request-bounds.md) and [ARCHITECTURE.md](docs/ARCHITECTURE.md)). Model fallback and provider adaptation strategies are documented in [ADR 0002](docs/adr/0002-model-fallback-and-provider-adaptation-strategy.md). Other implementation choices are recorded in the [decisions log](docs/decisions.md).
 
 The goal is to let DeepSeek Review, OpenCodeReview, and PR-Agent use one endpoint without client code changes. Compatibility requires deployed evidence for all three, including OpenCodeReview's tool-call round trip. See the [pinned client sources and contract](docs/COMPATIBILITY.md).
 
