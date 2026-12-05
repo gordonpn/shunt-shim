@@ -200,9 +200,12 @@ The script idempotently ensures the `production` GitHub environment enforces a
 `PRODUCTION_GATEWAY_TOKENS` into `--env production` individually through stdin,
 and removes any legacy repository-level `CLOUDFLARE_API_TOKEN`,
 `CLOUDFLARE_ACCOUNT_ID`, and `GATEWAY_TOKENS` secrets if still present. Values
-never appear in CLI arguments or command output. `GROQ_API_KEY` and
-`GEMINI_API_KEY` are removed from the CLI's environment and never synchronized;
-provision them only on the Worker with `just provision-secrets`. Preview
+never appear in CLI arguments or command output. `GROQ_API_KEY`,
+`GEMINI_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`,
+`PARALLEL_API_KEY`, and `LINKUP_API_KEY` are removed from the CLI's environment
+and never synchronized. Provision the required chat keys, and any non-blank
+search keys except Linkup, only on the Worker with `just provision-secrets`.
+Preview
 secrets and unrelated repository secrets such as `DEEPSEEK_API_KEY` are left
 untouched. If a write fails, the command stops and identifies the secret by
 name; earlier writes may already have succeeded. Fix access and rerun to

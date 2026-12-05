@@ -2,6 +2,13 @@
 
 This document records non-obvious engineering and implementation decisions made in Shunt Shim, ordered newest first. Architectural or hard-to-reverse decisions are promoted to formal Architecture Decision Records under `docs/adr/` where adopted.
 
+## 2026-12-04: Provision optional search keys only on the Worker
+
+- Decision: `just provision-secrets` uploads `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, and `PARALLEL_API_KEY` to the Worker only when the value is non-blank. `just sync-github-secrets` removes those names, plus `LINKUP_API_KEY`, from the GitHub CLI environment and does not create Actions secrets for them. `.env.example` documents the four provider keys and the non-secret `FREE_ONLY_POLICY` flag. Linkup stays out of the template.
+- Rationale: Operators need one Worker provisioning path for search credentials without copying upstream keys into CI. Linkup stays excluded because its terms prohibit wrapping the provider.
+- Rejected alternatives: Uploading search provider keys into the production GitHub environment, and adding `LINKUP_API_KEY` to the environment template.
+- Source: [issue 162](https://github.com/gordonpn/shunt-shim/issues/162)
+
 ## 2026-11-21 Reviewer dispatch and credential failures
 
 Eligible reviews require an open, non-draft, human-authored PR from this repository.

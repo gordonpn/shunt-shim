@@ -16,7 +16,10 @@ cat > "$TMP_DIR/bin/gh" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_ROOT/calls"
-[[ -z "${GROQ_API_KEY:-}" && -z "${GEMINI_API_KEY:-}" ]]
+[[ -z "${GROQ_API_KEY:-}" && -z "${GEMINI_API_KEY:-}" \
+  && -z "${TAVILY_API_KEY:-}" && -z "${EXA_API_KEY:-}" \
+  && -z "${BRAVE_API_KEY:-}" && -z "${PARALLEL_API_KEY:-}" \
+  && -z "${LINKUP_API_KEY:-}" ]]
 if [[ "$*" == 'auth status' ]]; then
   exit "${MOCK_AUTH_STATUS:-0}"
 fi
@@ -80,6 +83,11 @@ CLOUDFLARE_ACCOUNT_ID="dummy-account-id"
 GATEWAY_TOKENS="dummy-gateway-token"
 GROQ_API_KEY="dummy-upstream-groq"
 GEMINI_API_KEY="dummy-upstream-gemini"
+TAVILY_API_KEY="dummy-upstream-tavily"
+EXA_API_KEY="dummy-upstream-exa"
+BRAVE_API_KEY="dummy-upstream-brave"
+PARALLEL_API_KEY="dummy-upstream-parallel"
+LINKUP_API_KEY="dummy-upstream-linkup"
 VARS
 }
 # Verify dotenv keeps a dollar sign literal rather than expanding shell code.
