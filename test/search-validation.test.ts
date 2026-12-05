@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   readAndValidateSearchRequest,
-  SEARCH_MAX_BODY_BYTES,
   validateSearchRequest,
   validateSearchRequestText,
 } from "../src/search/request.js";
@@ -31,7 +30,7 @@ describe("search request validation", () => {
   it("accepts a query of exactly 500 characters and explicit bounds", () => {
     const result = validateSearchRequest(
       searchBody({
-        query: "a".repeat(500),
+        query: "\u{10437}".repeat(500),
         max_results: 20,
         search_depth: "advanced",
         provider: "  exa  ",
@@ -43,7 +42,7 @@ describe("search request validation", () => {
     expect(result).toEqual({
       ok: true,
       data: {
-        query: "a".repeat(500),
+        query: "\u{10437}".repeat(500),
         max_results: 20,
         search_depth: "advanced",
         provider: "exa",
@@ -62,7 +61,10 @@ describe("search request validation", () => {
     ["   ", "query"],
     ["", "query"],
     ["a".repeat(501), "query"],
+    ["\u{10437}".repeat(501), "query"],
+    [` ${"a".repeat(500)}`, "query"],
     [null, "query"],
+    [undefined, "query"],
   ])("rejects query %# as invalid_parameter", (query, param) => {
     const result = validateSearchRequest(searchBody({ query }));
     expect(result).toMatchObject({
@@ -107,8 +109,8 @@ describe("search request validation", () => {
     });
   });
 
-  it("rejects an empty provider without substituting a sentinel", () => {
-    const result = validateSearchRequest(searchBody({ provider: "  " }));
+  it.each(["  ", null])("rejects an invalid provider %j", (provider) => {
+    const result = validateSearchRequest(searchBody({ provider }));
     expect(result).toMatchObject({
       ok: false,
       status: 400,
@@ -116,16 +118,19 @@ describe("search request validation", () => {
     });
   });
 
-  it("rejects an invalid domain through the shared filter", () => {
-    const result = validateSearchRequest(
-      searchBody({ include_domains: ["bad host"] }),
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      status: 400,
-      error: { error: { code: "invalid_parameter", param: "include_domains" } },
-    });
-  });
+  it.each(["include_domains", "exclude_domains"])(
+    "rejects an invalid domain in %s through the shared filter",
+    (param) => {
+      const result = validateSearchRequest(
+        searchBody({ [param]: ["bad host"] }),
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        status: 400,
+        error: { error: { code: "invalid_parameter", param } },
+      });
+    },
+  );
 
   it("rejects unknown fields", () => {
     const result = validateSearchRequest(searchBody({ freshness: "day" }));
@@ -179,10 +184,37 @@ describe("search request validation", () => {
     });
   });
 
-  it("rejects a body above the 1 MB search ceiling", async () => {
+  it("accepts a valid body at the 1 MiB search ceiling", async () => {
+    const json = JSON.stringify(searchBody());
     const req = new Request("https://example.com/v1/search", {
       method: "POST",
-      body: new Uint8Array(SEARCH_MAX_BODY_BYTES + 1),
+      body: json.padEnd(1_048_576),
+    });
+
+    await expect(readAndValidateSearchRequest(req)).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("rejects a malformed UTF-8 search body", async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify(searchBody()));
+    bytes[bytes.indexOf("g".charCodeAt(0))] = 0xff;
+    const req = new Request("https://example.com/v1/search", {
+      method: "POST",
+      body: bytes,
+    });
+
+    await expect(readAndValidateSearchRequest(req)).resolves.toMatchObject({
+      ok: false,
+      status: 400,
+      error: { error: { code: "invalid_json" } },
+    });
+  });
+
+  it("rejects a body above the 1 MiB search ceiling", async () => {
+    const req = new Request("https://example.com/v1/search", {
+      method: "POST",
+      body: new Uint8Array(1_048_577),
     });
     const result = await readAndValidateSearchRequest(req);
     expect(result).toMatchObject({

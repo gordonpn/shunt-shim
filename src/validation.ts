@@ -7,11 +7,13 @@ export const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10,485,760 bytes
  *
  * @param req - Incoming HTTP request to read.
  * @param limit - Maximum permitted body size in bytes. Defaults to 10 MB.
+ * @param strictUtf8 - Reject malformed UTF-8 when enabled.
  * @returns Success object with decoded text, or failure object with status code and error details.
  */
 export async function readRequestBodyWithLimit(
   req: Request,
   limit: number = MAX_BODY_BYTES,
+  strictUtf8 = false,
 ): Promise<
   { ok: true; text: string } | { ok: false; status: 413 | 400; error: ApiError }
 > {
@@ -45,7 +47,10 @@ export async function readRequestBodyWithLimit(
   }
 
   const reader = bodyStream.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", {
+    fatal: strictUtf8,
+    ignoreBOM: false,
+  });
   let text = "";
   let totalBytes = 0;
 
@@ -70,6 +75,7 @@ export async function readRequestBodyWithLimit(
       }
       text += decoder.decode(value, { stream: true });
     }
+    text += decoder.decode();
   } catch {
     return {
       ok: false,
@@ -96,7 +102,6 @@ export async function readRequestBodyWithLimit(
     };
   }
 
-  text += decoder.decode();
   return { ok: true, text };
 }
 

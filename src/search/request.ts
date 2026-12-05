@@ -82,7 +82,7 @@ export function validateSearchRequest(body: unknown): SearchRequestResult {
     );
   }
   const trimmedQuery = query.trim();
-  if (trimmedQuery.length < 1 || trimmedQuery.length > MAX_QUERY_CHARS) {
+  if (trimmedQuery.length === 0 || [...query].length > MAX_QUERY_CHARS) {
     return invalidParameter(
       `query must be a string of 1 to ${MAX_QUERY_CHARS} characters.`,
       "query",
@@ -198,7 +198,7 @@ export async function readAndValidateSearchRequest(
 ): Promise<
   SearchRequestResult | { ok: false; status: 413 | 400; error: ApiError }
 > {
-  const body = await readRequestBodyWithLimit(req, SEARCH_MAX_BODY_BYTES);
+  const body = await readRequestBodyWithLimit(req, SEARCH_MAX_BODY_BYTES, true);
   if (!body.ok) {
     return body;
   }
