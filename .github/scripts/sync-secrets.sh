@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Just loads .dev.vars without evaluating it as shell code.
 # Upstream credentials must not be inherited by GitHub CLI subprocesses.
-unset GROQ_API_KEY GEMINI_API_KEY
+unset GROQ_API_KEY GEMINI_API_KEY \
+  TAVILY_API_KEY EXA_API_KEY BRAVE_API_KEY PARALLEL_API_KEY LINKUP_API_KEY
 
 if ! command -v gh >/dev/null 2>&1; then
   echo 'GitHub CLI (gh) is required; install it and run gh auth login.' >&2

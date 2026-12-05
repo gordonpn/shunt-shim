@@ -104,7 +104,11 @@ Automated provisioning from `.dev.vars` / environment:
 ```bash
 just provision-secrets
 ```
-This pipes each credential from the local environment into `wrangler secret put` non-interactively without leaking values in shell history or process arguments.
+This pipes each required credential from the local environment into `wrangler secret put` non-interactively without leaking values in shell history or process arguments. Optional `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, and `PARALLEL_API_KEY` values are uploaded only when non-blank. Unset or blank search keys are skipped. Search provider keys are not synchronized to GitHub Actions. Linkup is not provisioned.
+
+Blanking a local value leaves any existing Worker secret in place. To retire a key, revoke it with the provider, remove it from the local provisioning inputs, and explicitly remove the secret from the intended Worker. Run `pnpm exec wrangler secret delete <SECRET_NAME>` with the configuration and account for that Worker. This deploys a new Worker version immediately. Confirm the name is gone with `pnpm exec wrangler secret list`.
+
+Search is not exposed by the current Worker. Provisioning credentials prepares the bindings and leaves routing unchanged. The free-only policy defaults to enabled and keeps card-backed providers quarantined. To record an explicit production setting, put `FREE_ONLY_POLICY` with the string value `"true"` in the top-level `vars` object in `wrangler.jsonc` and deploy the configuration. `.dev.vars` configures local development. `just provision-secrets` only uploads secrets and does not sync this policy.
 
 ### Step 3: Deploy Worker
 Deploy the bundle to Cloudflare Workers:
